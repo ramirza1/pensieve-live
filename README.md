@@ -23,6 +23,7 @@ Academic citation is appreciated but not required beyond the MIT License.
 - **Auto-Summarization**: LLM-generated summaries for each paper and note section
 - **AI Query Snippets**: On-demand, query-focused insights that explain how each result relates to your search
 - **Incremental Indexing**: Only processes new or changed files—fast updates
+- **Note Generator form**: Optional local web form to add notes without hand-formatting Word docs
 - **Dual Deployment**: Run locally or deploy to the cloud via Backblaze B2 + Streamlit Cloud
 
 ---
@@ -76,9 +77,44 @@ The app will open at `http://localhost:8501`.
 
 ## 📁 Organizing Your Content
 
+### 📝 Note Generator (optional form-based entry)
+
+Instead of hand-formatting `.docx` files, you can use the **Note Generator** — a small local web form
+that writes correctly-structured note docs into `data/inbox/notes/` for you.
+
+**Run it:**
+
+```bash
+python scripts/note_form.py
+```
+
+…or double-click **`Note Generator.bat`** in the project root. Your browser opens at
+`http://127.0.0.1:8765`.
+
+**Fill out:** Bucket → Subtopic (pick a preset or choose “+ Add new subtopic…” to type your own)
+→ Semester (Term + Year), then the paper’s title, authors, year, URL/DOI, and your notes broken
+into sections. On **Save**, the form:
+
+1. Appends the entry to a per-(subtopic, semester) JSON file — the source of truth — in
+   `data/_form_entries/`, and
+2. (Re)generates that subtopic/semester `.docx` in the standard Heading 2 / Heading 3 format, at:
+
+   ```
+   data/inbox/notes/<BUCKET>/<SUBTOPIC>/<YEAR>_<TERM>.docx
+   ```
+
+Because the indexer scans `data/inbox/notes/` recursively and reads headings from inside each doc,
+form-generated docs and hand-written docs are indexed identically and can be used side by side.
+
+**Customise the presets:** edit the `TAXONOMY` dict near the top of `scripts/note_form.py` to match
+your own buckets and subtopics. Subtopics are also free-text in the form, so the presets are just a
+convenience. The form requires `python-docx` (already in `requirements.txt`). For full details see
+[`scripts/NOTE_GENERATOR.md`](scripts/NOTE_GENERATOR.md).
+
 ### Notes (`data/inbox/notes/`)
 
-Save your research notes as `.docx` files with this heading structure:
+Save your research notes as `.docx` files with this heading structure (or let the Note Generator
+produce them for you):
 ```
 data/inbox/notes/
 ├── Example Notes/
@@ -93,21 +129,27 @@ data/inbox/notes/
 | Heading Level | Purpose | Example |
 |---------------|---------|---------|
 | **Heading 2** | Topic/Theme | `## Causal Inference` |
-| **Heading 3** | Paper reference | `### Paper Title; Authors; Year` |
+| **Heading 3** | Paper reference | `### Paper Title (Authors, Year)` |
 | Body text | Your notes | Bullet points, summaries, quotes |
 
 **Example:**
 ```
 ## Research Methods                              ← Heading 2
 
-### "Experimental Design"; Shadish et al.; 2002  ← Heading 3
+### Experimental Design (Shadish et al., 2002)   ← Heading 3
 - Key points about threats to validity
 - Notes on randomization
 
-### "Causal Inference"; Pearl; 2009              ← Heading 3
+### Causal Inference (Pearl, 2009)               ← Heading 3
 - DAGs and counterfactuals
 - Do-calculus basics
 ```
+
+> **Heading 3 format:** `Title (Authors, Year)` extracts cleanest — the parenthesised
+> `(Authors, Year)` lets the indexer separate the title, authors, and year reliably. A
+> semicolon style like `Title; Authors; Year` is still indexed, but the year is the only field
+> reliably split out, so the parenthesised form is recommended (and is what the Note Generator
+> produces).
 
 ### Papers (`data/inbox/papers/`)
 
@@ -392,14 +434,17 @@ On startup, Streamlit Cloud will:
 ┌─────────────────────────────────────────────────────────────────┐
 │                     YOUR LOCAL MACHINE                          │
 ├─────────────────────────────────────────────────────────────────┤
-│  data/inbox/notes/*.docx  ──┐                                   │
-│  data/inbox/papers/*.pdf  ──┼──► Indexing Scripts ──► ChromaDB  │
-│                             │         │                         │
-│                             │         ▼                         │
-│                             │    LLM Summaries                  │
-│                             │         │                         │
-│                             │         ▼                         │
-│                             └──► Upload to Backblaze B2         │
+│  Note Generator form ──► data/inbox/notes/*.docx ──┐            │
+│  data/inbox/papers/*.pdf  ─────────────────────────┼──► Index   │
+│                                                     │     │      │
+│                                                     │     ▼      │
+│                                                     │  ChromaDB  │
+│                                                     │     │      │
+│                                                     │     ▼      │
+│                                                     │ LLM Summaries
+│                                                     │     │      │
+│                                                     │     ▼      │
+│                                                     └──► Upload to B2
 └─────────────────────────────────────────────────────────────────┘
                                         │
                                         ▼
@@ -423,6 +468,7 @@ On startup, Streamlit Cloud will:
 | **Vector Database** | ChromaDB |
 | **Embeddings** | OpenAI `text-embedding-3-small` |
 | **Summarization** | OpenAI `gpt-4.1-mini` |
+| **Note Generator** | Python stdlib HTTP server + `python-docx` |
 | **Cloud Storage** | Backblaze B2 (optional) |
 | **Hosting** | Streamlit Cloud (optional) |
 
@@ -450,15 +496,19 @@ pensieve-project-template/
 │   ├── registry.py               # File tracking
 │   └── orphan_cleanup.py         # Database cleanup
 ├── scripts/
-│   └── update_and_deploy.py      # Main pipeline script
+│   ├── update_and_deploy.py      # Main pipeline script
+│   ├── note_form.py              # Optional: local form to generate note docs
+│   └── NOTE_GENERATOR.md         # Note Generator guide
 ├── data/
 │   ├── inbox/
 │   │   ├── notes/                # Your .docx notes go here
 │   │   └── papers/               # Your .pdf papers go here
 │   ├── processed/                # Cache files (auto-generated)
+│   ├── _form_entries/            # Note Generator JSON source of truth (auto-generated)
 │   └── _local/                   # Local ChromaDB (auto-generated)
 ├── assets/
 │   └── pensieve.jpg              # App logo
+├── Note Generator.bat            # Optional: double-click launcher for the note form
 ├── config.yaml                   # Configuration
 ├── requirements.txt              # Python dependencies
 ├── .env.example                  # Environment template
@@ -469,8 +519,9 @@ pensieve-project-template/
 
 ## 💡 Tips
 
+- **Use the Note Generator**: Easiest way to keep formatting consistent — it produces correctly-structured docs for you
 - **Consistent formatting**: Use Heading 2/3 consistently in your notes
-- **Paper titles in H3**: Format as `Title; Authors; Year` for best metadata extraction
+- **Paper titles in H3**: Format as `Title (Authors, Year)` for best metadata extraction
 - **Folder organization**: Group related notes/papers into folders—they appear in search results
 - **Regular updates**: Run the pipeline after adding new content
 - **Start with examples**: Check `data/inbox/notes/Example Notes/` for a working template
