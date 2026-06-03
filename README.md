@@ -106,9 +106,19 @@ into sections. On **Save**, the form:
 Because the indexer scans `data/inbox/notes/` recursively and reads headings from inside each doc,
 form-generated docs and hand-written docs are indexed identically and can be used side by side.
 
-**Customise the presets:** edit the `TAXONOMY` dict near the top of `scripts/note_form.py` to match
-your own buckets and subtopics. Subtopics are also free-text in the form, so the presets are just a
-convenience. The form requires `python-docx` (already in `requirements.txt`). For full details see
+**Customise your buckets and subtopics:** edit `taxonomy.csv` in the project root — no Python
+knowledge needed. Each row defines one subtopic; repeat the bucket columns for each subtopic it
+contains:
+
+```csv
+bucket_folder,bucket_title,subtopic
+01_My_Research_Area,My Research Area,Subtopic A
+01_My_Research_Area,My Research Area,Subtopic B
+02_Another_Area,Another Area,Subtopic C
+```
+
+Subtopics are also free-text in the form, so the CSV is just a convenience for presets. The form
+requires `python-docx` (already in `requirements.txt`). For full details see
 [`scripts/NOTE_GENERATOR.md`](scripts/NOTE_GENERATOR.md).
 
 ### Notes (`data/inbox/notes/`)
@@ -509,6 +519,7 @@ pensieve-project-template/
 ├── assets/
 │   └── pensieve.jpg              # App logo
 ├── Note Generator.bat            # Optional: double-click launcher for the note form
+├── taxonomy.csv                  # Define your buckets and subtopics here
 ├── config.yaml                   # Configuration
 ├── requirements.txt              # Python dependencies
 ├── .env.example                  # Environment template

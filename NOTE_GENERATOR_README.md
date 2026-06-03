@@ -27,7 +27,7 @@ to stop.
 
 | Field | Notes |
 |-------|-------|
-| **Bucket** | Top-level folder. Presets come from the `TAXONOMY` dict in `note_form.py`. |
+| **Bucket** | Top-level folder. Presets come from `taxonomy.csv` in the project root. |
 | **Subtopic** | Pick a preset, or choose “+ Add new subtopic…” to type a new one (becomes a folder + the Heading 2). |
 | **Semester** | Term (Fall / Spring / Summer) + Year. Combined into the filename as `<year>_<term>`. |
 | **Paper title** | Required. |
@@ -97,21 +97,30 @@ python scripts/update_and_deploy.py
 
 ## Customising the taxonomy
 
-Open `scripts/note_form.py` and edit the `TAXONOMY` dict near the top:
+Edit **`taxonomy.csv`** in the project root — no Python needed. Each row defines one subtopic;
+repeat the bucket columns for each subtopic it contains:
 
-```python
-TAXONOMY = {
-    "01_Example_Bucket": {
-        "title": "Example Bucket",
-        "subtopics": ["Example Subtopic A", "Example Subtopic B"],
-    },
-    # add your own buckets / subtopics...
-}
+```csv
+bucket_folder,bucket_title,subtopic
+01_My_Research_Area,My Research Area,Subtopic A
+01_My_Research_Area,My Research Area,Subtopic B
+02_Another_Area,Another Area,Subtopic C
+02_Another_Area,Another Area,Subtopic D
 ```
 
-The bucket key is the on-disk folder name; subtopics are presets only (you can always add new ones in the
-form). Other tunables near the top of the file: `TERMS`, `YEAR_MIN`, `YEAR_MAX`, `DEFAULT_SECTIONS`,
-and `PORT`.
+| Column | Description |
+|--------|-------------|
+| `bucket_folder` | On-disk folder name (e.g. `01_Platform_Design`) |
+| `bucket_title` | Display name shown in the form dropdown |
+| `subtopic` | Preset subtopic name — also the subfolder name and Heading 2 text |
+
+The CSV is loaded fresh each time the form server starts. Subtopics are also free-text in the form
+(via "+ Add new subtopic…"), so the CSV is just for convenient presets — you don't need to restart
+the server to use a new subtopic, but do add it to the CSV if you want it to appear as a dropdown
+option next time.
+
+Other tunables near the top of `scripts/note_form.py`: `TERMS`, `YEAR_MIN`, `YEAR_MAX`,
+`DEFAULT_SECTIONS`, and `PORT`.
 
 ---
 

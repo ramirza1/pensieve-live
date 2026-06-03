@@ -70,24 +70,37 @@ PORT = 8765
 
 # Full taxonomy: bucket folder name -> (display title, [subtopics]).
 # Subtopic strings are used BOTH as the on-disk folder name and the Heading 2 text.
-TAXONOMY: dict[str, dict] = {
-    # EXAMPLE taxonomy — replace with your own buckets/subtopics.
-    # Bucket folder name -> (display title, [subtopics]).
-    # Subtopics are also free-text in the form, so this list is just convenient presets.
-    "01_Example_Bucket": {
-        "title": "Example Bucket",
-        "subtopics": [
-            "Example Subtopic A",
-            "Example Subtopic B",
-        ],
-    },
-    "02_Another_Bucket": {
-        "title": "Another Bucket",
-        "subtopics": [
-            "Example Subtopic C",
-        ],
-    },
-}
+def _load_taxonomy(csv_path: Path) -> dict[str, dict]:
+    """
+    Load bucket/subtopic taxonomy from taxonomy.csv in the project root.
+    Format: bucket_folder, bucket_title, subtopic  (one row per subtopic).
+    Edit taxonomy.csv to define your own buckets and subtopics.
+    Subtopics are also free-text in the form, so this list is just convenient presets.
+    """
+    import csv
+    if not csv_path.exists():
+        raise FileNotFoundError(
+            f"taxonomy.csv not found at {csv_path}\n"
+            "Create it in the project root with columns: bucket_folder, bucket_title, subtopic\n"
+            "See the example file included with the project."
+        )
+    taxonomy: dict[str, dict] = {}
+    with open(csv_path, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            bucket = row["bucket_folder"].strip()
+            if not bucket:
+                continue
+            if bucket not in taxonomy:
+                taxonomy[bucket] = {"title": row["bucket_title"].strip(), "subtopics": []}
+            subtopic = row.get("subtopic", "").strip()
+            if subtopic and subtopic not in taxonomy[bucket]["subtopics"]:
+                taxonomy[bucket]["subtopics"].append(subtopic)
+    if not taxonomy:
+        raise ValueError("taxonomy.csv exists but contains no valid rows.")
+    return taxonomy
+
+
+TAXONOMY = _load_taxonomy(PENSIEVE_ROOT / "taxonomy.csv")
 
 
 DEFAULT_SECTIONS = ["Abstract", "Background", "Research Questions", "Methods", "Results", "Discussion"]
