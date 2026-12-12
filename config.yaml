@@ -18,6 +18,30 @@ paths:
   registry_server: "data/_server/index_registry.json"
 
 
+vault:
+  # Your Obsidian vault folder, e.g. "C:\\Users\\you\\Documents\\pensieve-vault"
+  # Leave empty to use data/vault inside this project.
+  path: ""
+  papers_folder: "Papers"
+  # Commit and push the vault after each form save (the vault must be a git repo
+  # with a GitHub remote). Saves still work offline; they push with the next save.
+  git_autopush: false
+
+
+zotero:
+  # Search Zotero from the form to pre-fill paper details. Needs Zotero 7+ open, with
+  # Settings > Advanced > "Allow other applications on this computer to communicate with Zotero".
+  enabled: true
+  local_api: "http://localhost:23119/api"
+
+
+form:
+  port: 8765
+  # Also regenerate the old per-subtopic .docx files. Keep this on until the new
+  # search site replaces the .docx-based indexing pipeline.
+  write_docx: true
+
+
 indexing:
   # Set to true to force full reindex
   force_reindex_notes: false
