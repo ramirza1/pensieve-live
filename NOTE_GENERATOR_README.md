@@ -84,7 +84,7 @@ of duplicating them.
 
 | Field | Notes |
 |-------|-------|
-| **Bucket** | Top-level folder. Presets come from `taxonomy.csv`. |
+| **Bucket** | Top-level folder. Presets come from `taxonomy.csv`, or choose "+ Add new bucket…": it gets the next number (e.g. `09_Ethics_and_Law`) and is saved to `taxonomy.csv` along with its first subtopic. |
 | **Subtopic** | Pick a preset, or "+ Add new subtopic…". New subtopics are saved to `taxonomy.csv` for next time. |
 | **Semester** | Term + year, stored on the note. |
 | **Find in Zotero** | Optional. Fills in the fields below and links the note to the Zotero item. |

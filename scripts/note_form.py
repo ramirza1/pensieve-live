@@ -112,6 +112,25 @@ TAXONOMY_CSV = PENSIEVE_ROOT / "taxonomy.csv"
 TAXONOMY = _load_taxonomy(TAXONOMY_CSV)
 
 
+def bucket_folder_for(title: str) -> str:
+    """
+    Folder name for a new bucket: next number + title, e.g. 'Ethics and Law' -> '09_Ethics_and_Law'.
+    Reuses an existing bucket if one already has that title.
+    """
+    for folder, meta in TAXONOMY.items():
+        if meta["title"].strip().lower() == title.strip().lower():
+            return folder
+    nums = [int(m.group(1)) for b in TAXONOMY if (m := re.match(r"^(\d+)_", b))]
+    slug = re.sub(r"[^A-Za-z0-9]+", "_", title).strip("_") or "Bucket"
+    return f"{(max(nums) + 1) if nums else 1:02d}_{slug}"
+
+
+def add_bucket(title: str) -> str:
+    folder = bucket_folder_for(title)
+    TAXONOMY.setdefault(folder, {"title": title.strip(), "subtopics": []})
+    return folder
+
+
 def remember_subtopic(bucket: str, subtopic: str) -> None:
     """Add a new subtopic to taxonomy.csv so it appears in the dropdown next time."""
     if bucket not in TAXONOMY or subtopic in TAXONOMY[bucket]["subtopics"]:
@@ -394,6 +413,11 @@ def build_docx(bucket: str, subtopic: str, semester: str, entries: list[dict]) -
 
 # ---------- Validation ----------
 
+def taxonomy_payload() -> dict:
+    """What the page needs to draw the dropdowns: {folder: {title, subtopics}} in folder order."""
+    return {b: {"title": m["title"], "subtopics": list(m["subtopics"])} for b, m in sorted(TAXONOMY.items())}
+
+
 def validate(data: dict) -> tuple[bool, str]:
     bucket = data.get("bucket", "")
     subtopic = (data.get("subtopic", "") or "").strip()
@@ -401,7 +425,11 @@ def validate(data: dict) -> tuple[bool, str]:
     title = data.get("title", "").strip()
     year = str(data.get("year", "")).strip()
 
-    if bucket not in TAXONOMY:
+    new_bucket = (data.get("new_bucket_title", "") or "").strip()
+    if new_bucket:
+        if not re.search(r"[A-Za-z0-9]", new_bucket):
+            return False, "New bucket name needs at least one letter or number."
+    elif bucket not in TAXONOMY:
         return False, "Pick a valid bucket."
     # Subtopic may be a known one OR a new free-text subtopic — just require something.
     if not subtopic:
@@ -430,11 +458,7 @@ def validate(data: dict) -> tuple[bool, str]:
 # ---------- HTML ----------
 
 def render_form() -> str:
-    bucket_opts = "".join(
-        f'<option value="{b}">{b[:2]} &middot; {meta["title"]}</option>'
-        for b, meta in TAXONOMY.items()
-    )
-    taxonomy_js = json.dumps({b: meta["subtopics"] for b, meta in TAXONOMY.items()})
+    taxonomy_js = json.dumps(taxonomy_payload())
     default_sections_js = json.dumps(DEFAULT_SECTIONS)
     term_opts = "".join(f'<option value="{t}">{t}</option>' for t in TERMS)
     this_year = datetime.now().year
@@ -527,7 +551,9 @@ def render_form() -> str:
     <div class="row">
       <div class="field">
         <label class="req">Bucket</label>
-        <select id="bucket">{bucket_opts}</select>
+        <select id="bucket"></select>
+        <input id="bucket_new" placeholder="New bucket name, e.g. Ethics and Law" style="display:none; margin-top:8px;">
+        <div class="hint" id="bucket_hint">Pick one, or choose &ldquo;+ Add new bucket&hellip;&rdquo;.</div>
       </div>
       <div class="field">
         <label class="req">Subtopic</label>
@@ -606,7 +632,7 @@ def render_form() -> str:
 <div class="toast" id="toast"></div>
 
 <script>
-const TAXONOMY = {taxonomy_js};
+let TAXONOMY = {taxonomy_js};
 const DEFAULT_SECTIONS = {default_sections_js};
 
 function el(tag, props={{}}, ...kids) {{
@@ -618,21 +644,58 @@ function el(tag, props={{}}, ...kids) {{
   return n;
 }}
 
-function populateSubtopics() {{
-  const bucket = document.getElementById('bucket').value;
-  const sel = document.getElementById('subtopic');
-  const known = (TAXONOMY[bucket]||[]).map(s =>
-    '<option value="'+s.replace(/"/g,'&quot;')+'">'+s+'</option>').join('');
-  sel.innerHTML = known + '<option value="__new__">+ Add new subtopic&hellip;</option>';
-  toggleNewSubtopic();
+function populateBuckets(selected) {{
+  const sel = document.getElementById('bucket');
+  const opts = Object.entries(TAXONOMY).map(([b, m]) =>
+    '<option value="' + esc(b) + '">' + esc(b.slice(0, 2)) + ' &middot; ' + esc(m.title) + '</option>').join('');
+  sel.innerHTML = opts + '<option value="__new__">+ Add new bucket&hellip;</option>';
+  if (selected && TAXONOMY[selected]) sel.value = selected;
+  else if (!Object.keys(TAXONOMY).length) sel.value = '__new__';
+  toggleNewBucket(false);
 }}
 
-function toggleNewSubtopic() {{
+function isNewBucket() {{ return document.getElementById('bucket').value === '__new__'; }}
+
+// Mirrors bucket_folder_for() in Python, for a preview only (the server decides).
+function previewBucketFolder(title) {{
+  const t = title.trim().toLowerCase();
+  for (const [b, m] of Object.entries(TAXONOMY)) if (m.title.trim().toLowerCase() === t) return b;
+  const nums = Object.keys(TAXONOMY).map(b => (b.match(/^(\\d+)_/)||[])[1]).filter(Boolean).map(Number);
+  const slug = title.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Bucket';
+  return String(nums.length ? Math.max(...nums) + 1 : 1).padStart(2, '0') + '_' + slug;
+}}
+
+function toggleNewBucket(focus) {{
+  const box = document.getElementById('bucket_new');
+  const hint = document.getElementById('bucket_hint');
+  const isNew = isNewBucket();
+  box.style.display = isNew ? 'block' : 'none';
+  if (isNew) {{
+    const t = box.value.trim();
+    hint.innerHTML = t ? 'Folder: <code>' + esc(previewBucketFolder(t)) + '</code>. Added to your bucket list when you save.'
+                       : 'Name the bucket, then add its first subtopic.';
+    if (focus) box.focus();
+  }} else {{
+    hint.innerHTML = 'Pick one, or choose &ldquo;+ Add new bucket&hellip;&rdquo;.';
+  }}
+}}
+
+function populateSubtopics(selected) {{
+  const bucket = document.getElementById('bucket').value;
+  const sel = document.getElementById('subtopic');
+  const known = ((TAXONOMY[bucket]||{{}}).subtopics||[]).map(s =>
+    '<option value="'+esc(s)+'">'+esc(s)+'</option>').join('');
+  sel.innerHTML = known + '<option value="__new__">+ Add new subtopic&hellip;</option>';
+  if (selected) sel.value = selected;
+  toggleNewSubtopic(!isNewBucket());
+}}
+
+function toggleNewSubtopic(focus=true) {{
   const sel = document.getElementById('subtopic');
   const box = document.getElementById('subtopic_new');
   const isNew = sel.value === '__new__';
   box.style.display = isNew ? 'block' : 'none';
-  if (isNew) box.focus();
+  if (isNew && focus) box.focus();
 }}
 
 function currentSubtopic() {{
@@ -683,7 +746,8 @@ function collect() {{
     if (name || points.length) sections.push({{name, points}});
   }});
   return {{
-    bucket: document.getElementById('bucket').value,
+    bucket: isNewBucket() ? '' : document.getElementById('bucket').value,
+    new_bucket_title: isNewBucket() ? document.getElementById('bucket_new').value.trim() : '',
     subtopic: currentSubtopic(),
     semester: currentSemester(),
     title: document.getElementById('title').value.trim(),
@@ -753,7 +817,8 @@ function mark(id, ok) {{
 
 function clientValidate(d) {{
   let firstErr = '';
-  ['subtopic','subtopic_new','term','year_sem','title','year','url'].forEach(id => mark(id,true));
+  ['bucket_new','subtopic','subtopic_new','term','year_sem','title','year','url'].forEach(id => mark(id,true));
+  if (isNewBucket() && !d.new_bucket_title) {{ mark('bucket_new',false); firstErr = 'Name the new bucket.'; }}
   if (!d.subtopic) {{
     mark('subtopic',false); mark('subtopic_new',false);
     firstErr = firstErr||'Pick or enter a subtopic.';
@@ -780,7 +845,14 @@ async function submitNote() {{
   const res = await fetch('/save', {{method:'POST', headers:{{'Content-Type':'application/json'}}, body:JSON.stringify(data)}});
   const out = await res.json();
   if (out.ok) {{
-    toast((out.action === 'merged' ? 'Added to existing note' : 'Saved to vault') +
+    if (out.taxonomy) {{
+      TAXONOMY = out.taxonomy;
+      document.getElementById('bucket_new').value = '';
+      populateBuckets(out.bucket);
+      populateSubtopics(out.subtopic);
+    }}
+    toast((out.new_bucket ? 'New bucket added &middot; ' : '') +
+          (out.action === 'merged' ? 'Added to existing note' : 'Saved to vault') +
           (out.git ? ' &middot; ' + esc(out.git) : ''));
     document.getElementById('targetpath').innerHTML =
       (out.action === 'merged' ? 'Updated: ' : 'Wrote: ') + esc(out.note_path) +
@@ -804,6 +876,7 @@ function resetPaper() {{
 }}
 
 async function refreshContext() {{
+  if (isNewBucket()) {{ document.getElementById('count').textContent = ''; return; }}
   const d = {{bucket:document.getElementById('bucket').value,
              subtopic:currentSubtopic(),
              semester:currentSemester()}};
@@ -818,11 +891,13 @@ document.getElementById('subtopic').addEventListener('change', () => {{ toggleNe
 document.getElementById('subtopic_new').addEventListener('input', refreshContext);
 document.getElementById('term').addEventListener('change', refreshContext);
 document.getElementById('year_sem').addEventListener('change', refreshContext);
-document.getElementById('bucket').addEventListener('change', () => {{ populateSubtopics(); refreshContext(); }});
+document.getElementById('bucket').addEventListener('change', () => {{ toggleNewBucket(true); populateSubtopics(); refreshContext(); }});
+document.getElementById('bucket_new').addEventListener('input', () => toggleNewBucket(false));
 
 document.getElementById('zot-q').addEventListener('keydown', e => {{ if (e.key === 'Enter') {{ e.preventDefault(); zoteroSearch(); }} }});
 if (!{zotero_on}) document.getElementById('zot-field').style.display = 'none';
 
+populateBuckets();
 populateSubtopics();
 resetPaper();
 refreshContext();
@@ -875,6 +950,11 @@ class Handler(BaseHTTPRequestHandler):
             if not ok:
                 self._send(200, json.dumps({"ok": False, "error": msg}).encode(), "application/json")
                 return
+            new_bucket_title = (data.pop("new_bucket_title", "") or "").strip()
+            new_bucket = False
+            if new_bucket_title:
+                new_bucket = bucket_folder_for(new_bucket_title) not in TAXONOMY
+                data["bucket"] = add_bucket(new_bucket_title)
             bucket, subtopic, semester = data["bucket"], data["subtopic"].strip(), data["semester"]
             data["subtopic"] = subtopic
             data["_saved_at"] = datetime.now().isoformat(timespec="seconds")
@@ -898,6 +978,8 @@ class Handler(BaseHTTPRequestHandler):
                 "note_path": str(note_path.relative_to(VAULT.root)),
                 "obsidian": obsidian_link(note_path),
                 "git": git_msg,
+                "bucket": bucket, "subtopic": subtopic, "new_bucket": new_bucket,
+                "taxonomy": taxonomy_payload(),
             }).encode(), "application/json")
         except Exception as e:  # noqa: BLE001
             self._send(200, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
