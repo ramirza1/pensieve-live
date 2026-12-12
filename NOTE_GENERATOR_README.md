@@ -22,7 +22,9 @@ to stop.
 
 ## One-time setup
 
-All settings live in `config.yaml`.
+Defaults live in `config.yaml`. Put **your** settings in a `config.local.yaml` next to it (copy
+`config.local.example.yaml`). Anything there overrides `config.yaml`, so updating Pensieve never clashes
+with your settings. The examples below show the sections; put them in `config.local.yaml`.
 
 ### 1. Point the form at your vault
 
@@ -166,7 +168,7 @@ tags: [pensieve/paper]
 
 ## Customising the taxonomy
 
-Edit **`taxonomy.csv`** in the project root:
+Edit **`taxonomy.csv`** in the project root, or point `paths.taxonomy` in `config.local.yaml` at your own copy (e.g. `taxonomy.local.csv`):
 
 ```csv
 bucket_folder,bucket_title,subtopic
