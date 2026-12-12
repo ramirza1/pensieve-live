@@ -15,7 +15,7 @@ Usage
     python scripts/migrate_to_vault.py --write         # write notes into the vault
     python scripts/migrate_to_vault.py --write --vault "C:\\Users\\me\\Documents\\pensieve-vault"
 
-The vault path defaults to `vault.path` in config.yaml (or data/vault if unset).
+The vault path defaults to `vault.path` in config.local.yaml / config.yaml (or data/vault if unset).
 A report is saved to data/_local/migration_report.md.
 """
 
@@ -36,6 +36,7 @@ from docx.oxml.ns import qn
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
+from config import load_config as _load_cfg, resolve_path  # noqa: E402
 from vault import (  # noqa: E402
     PaperNote, Section, Vault, bullet, semester_from_slug, split_authors, vault_from_config,
 )
@@ -50,11 +51,10 @@ TERMS = ["Fall", "Spring", "Summer"]
 # ------------------------------------------------------------- config / taxonomy
 
 def load_config() -> dict:
-    p = ROOT / "config.yaml"
-    return yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else {}
+    return _load_cfg(ROOT)   # config.yaml + config.local.yaml
 
 
-TAXONOMY_CSV = ROOT / "taxonomy.csv"
+TAXONOMY_CSV = ROOT / "taxonomy.csv"   # replaced from config in main()
 
 
 def load_taxonomy() -> dict[str, dict]:
@@ -421,8 +421,10 @@ def main() -> None:
 
     cfg = load_config()
     vault = Vault(Path(args.vault)) if args.vault else vault_from_config(cfg, ROOT)
-    notes_root = Path(args.notes_dir) if args.notes_dir else ROOT / cfg.get("paths", {}).get("notes_dir", "data/inbox/notes")
+    notes_root = Path(args.notes_dir) if args.notes_dir else resolve_path(ROOT, (cfg.get("paths", {}) or {}).get("notes_dir"), "data/inbox/notes")
     entries_dir = Path(args.entries_dir) if args.entries_dir else ROOT / "data" / "_form_entries"
+    global TAXONOMY_CSV
+    TAXONOMY_CSV = resolve_path(ROOT, (cfg.get("paths", {}) or {}).get("taxonomy"), "taxonomy.csv")
     taxonomy = load_taxonomy()
     titles = {b: m["title"] for b, m in taxonomy.items()}
     mcfg = cfg.get("migration", {}) or {}

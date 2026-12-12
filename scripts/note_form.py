@@ -25,7 +25,8 @@ Leave the window open while you use it; press Ctrl+C to stop.
 
 CONFIG
 ------
-Settings live in config.yaml under `vault:`, `zotero:` and `form:`.
+Settings live in config.yaml under `vault:`, `zotero:` and `form:`; put your personal values
+in config.local.yaml (same layout), which overrides config.yaml.
 PENSIEVE_ROOT auto-detects by walking up from this file looking for config.yaml.
 """
 
@@ -59,9 +60,9 @@ def _detect_root() -> Path:
 PENSIEVE_ROOT = _detect_root()
 sys.path.insert(0, str(PENSIEVE_ROOT / "src"))
 from vault import PaperNote, Section, vault_from_config  # noqa: E402
+from config import load_config, resolve_path  # noqa: E402
 
-CONFIG = yaml.safe_load((PENSIEVE_ROOT / "config.yaml").read_text(encoding="utf-8")) \
-    if (PENSIEVE_ROOT / "config.yaml").exists() else {}
+CONFIG = load_config(PENSIEVE_ROOT)   # config.yaml + config.local.yaml
 VAULT = vault_from_config(CONFIG, PENSIEVE_ROOT)
 VAULT_CFG = CONFIG.get("vault", {}) or {}
 ZOTERO_CFG = CONFIG.get("zotero", {}) or {}
@@ -72,7 +73,8 @@ ZOTERO_ENABLED = bool(ZOTERO_CFG.get("enabled", True))
 ZOTERO_API = str(ZOTERO_CFG.get("local_api", "http://localhost:23119/api")).rstrip("/")
 WRITE_DOCX = bool(FORM_CFG.get("write_docx", False))
 
-NOTES_DIR = PENSIEVE_ROOT / "data" / "inbox" / "notes"
+PATHS_CFG = CONFIG.get("paths", {}) or {}
+NOTES_DIR = resolve_path(PENSIEVE_ROOT, PATHS_CFG.get("notes_dir"), "data/inbox/notes")  # legacy .docx output
 DATA_DIR = PENSIEVE_ROOT / "data" / "_form_entries"  # append-only backup log of form saves
 PORT = int(FORM_CFG.get("port", 8765))
 
@@ -108,7 +110,7 @@ def _load_taxonomy(csv_path: Path) -> dict[str, dict]:
     return taxonomy
 
 
-TAXONOMY_CSV = PENSIEVE_ROOT / "taxonomy.csv"
+TAXONOMY_CSV = resolve_path(PENSIEVE_ROOT, PATHS_CFG.get("taxonomy"), "taxonomy.csv")
 TAXONOMY = _load_taxonomy(TAXONOMY_CSV)
 
 
@@ -335,7 +337,7 @@ def zotero_item_to_fields(item: dict) -> dict:
 
 def zotero_search(q: str) -> dict:
     if not ZOTERO_ENABLED:
-        return {"ok": False, "error": "Zotero lookup is turned off in config.yaml."}
+        return {"ok": False, "error": "Zotero lookup is turned off in your config."}
     try:
         items = _zotero_get("/users/0/items/top", {"q": q, "qmode": "titleCreatorYear", "limit": 12})
     except (URLError, TimeoutError, OSError):
@@ -1002,7 +1004,7 @@ def main():
           f"  |  Legacy .docx: {'on' if WRITE_DOCX else 'off'}")
     if not VAULT.root.exists():
         print("  NOTE: vault folder doesn't exist yet; it will be created on first save.")
-        print("        Set vault.path in config.yaml to point at your Obsidian vault.")
+        print("        Set vault.path in config.local.yaml to point at your Obsidian vault.")
     url = f"http://127.0.0.1:{PORT}"
     print(f"\n  Open: {url}")
     print("  Leave this window open. Press Ctrl+C to stop.\n")
