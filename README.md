@@ -23,7 +23,7 @@ Academic citation is appreciated but not required beyond the MIT License.
 - **Auto-Summarization**: LLM-generated summaries for each paper and note section
 - **AI Query Snippets**: On-demand, query-focused insights that explain how each result relates to your search
 - **Incremental Indexing**: Only processes new or changed files—fast updates
-- **Note Generator form**: Optional local web form to add notes without hand-formatting Word docs
+- **Note Generator form**: Local web form that writes one Obsidian-ready markdown note per paper, with Zotero pre-fill and optional auto-push to GitHub
 - **Dual Deployment**: Run locally or deploy to the cloud via Backblaze B2 + Streamlit Cloud
 
 ---
@@ -77,10 +77,23 @@ The app will open at `http://localhost:8501`.
 
 ## 📁 Organizing Your Content
 
-### 📝 Note Generator (optional form-based entry)
+### 📝 Note Generator + Obsidian vault
 
-Instead of hand-formatting `.docx` files, you can use the **Note Generator** — a small local web form
-that writes correctly-structured note docs into `data/inbox/notes/` for you.
+The **Note Generator** is a small local web form for entering notes on papers. Each paper becomes
+one markdown note in an **Obsidian vault**:
+
+```
+<vault>/Papers/<bucket>/<subtopic>/<Author Year - Title>.md
+```
+
+The note has the paper's details as properties, plus `## Summary`, `## Notes` and `## Cards`
+sections. The form can also:
+
+- **pre-fill a paper from Zotero** (Zotero 7+, through its local API)
+- **commit and push the vault to GitHub** on every save (`vault.git_autopush`), so notes go live
+  without a separate upload step
+- keep regenerating the legacy per-subtopic `.docx` files (`form.write_docx`) while the
+  `.docx`-based search pipeline is still in use
 
 **Run it:**
 
@@ -88,38 +101,17 @@ that writes correctly-structured note docs into `data/inbox/notes/` for you.
 python scripts/note_form.py
 ```
 
-…or double-click **`Note Generator.bat`** in the project root. Your browser opens at
-`http://127.0.0.1:8765`.
+…or double-click **`Note Generator.bat`**. Your browser opens at `http://127.0.0.1:8765`.
 
-**Fill out:** Bucket → Subtopic (pick a preset or choose “+ Add new subtopic…” to type your own)
-→ Semester (Term + Year), then the paper’s title, authors, year, URL/DOI, and your notes broken
-into sections. On **Save**, the form:
+**Moving existing notes into the vault (once):**
 
-1. Appends the entry to a per-(subtopic, semester) JSON file — the source of truth — in
-   `data/_form_entries/`, and
-2. (Re)generates that subtopic/semester `.docx` in the standard Heading 2 / Heading 3 format, at:
-
-   ```
-   data/inbox/notes/<BUCKET>/<SUBTOPIC>/<YEAR>_<TERM>.docx
-   ```
-
-Because the indexer scans `data/inbox/notes/` recursively and reads headings from inside each doc,
-form-generated docs and hand-written docs are indexed identically and can be used side by side.
-
-**Customise your buckets and subtopics:** edit `taxonomy.csv` in the project root — no Python
-knowledge needed. Each row defines one subtopic; repeat the bucket columns for each subtopic it
-contains:
-
-```csv
-bucket_folder,bucket_title,subtopic
-01_My_Research_Area,My Research Area,Subtopic A
-01_My_Research_Area,My Research Area,Subtopic B
-02_Another_Area,Another Area,Subtopic C
+```bash
+python scripts/migrate_to_vault.py           # dry run
+python scripts/migrate_to_vault.py --write
 ```
 
-Subtopics are also free-text in the form, so the CSV is just a convenience for presets. The form
-requires `python-docx` (already in `requirements.txt`). For full details see
-[`scripts/NOTE_GENERATOR.md`](scripts/NOTE_GENERATOR.md).
+Set `vault.path` in `config.yaml` first. Buckets and subtopics come from `taxonomy.csv`. For setup
+(vault, git, Zotero) and the note format, see [`NOTE_GENERATOR_README.md`](NOTE_GENERATOR_README.md).
 
 ### Notes (`data/inbox/notes/`)
 

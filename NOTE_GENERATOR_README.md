@@ -1,9 +1,8 @@
 # 📝 Note Generator
 
-A small local web form for adding research-paper notes to Pensieve without hand-formatting Word docs.
-
-It produces `.docx` files in exactly the Heading 2 / Heading 3 structure the indexer expects, so notes
-you enter through the form are searchable just like hand-written ones.
+A small local web form for adding research-paper notes to Pensieve. Each paper you enter becomes one
+markdown note in an **Obsidian vault**. You can pre-fill the paper's details from **Zotero**, and the
+form can commit and push the vault to GitHub on every save, so there's no separate upload step.
 
 ---
 
@@ -17,9 +16,67 @@ python scripts/note_form.py
 `http://127.0.0.1:8765`. Leave the terminal window open while using it; press **Ctrl+C** (or close it)
 to stop.
 
-> **Dependency:** `python-docx` (already in `requirements.txt`). If you see
-> `ModuleNotFoundError: No module named 'docx'`, run `pip install python-docx` — note the package is
-> `python-docx`, imported as `docx`. Don't install the unrelated `docx` package.
+> **Dependencies:** `pyyaml`, plus `python-docx` if `form.write_docx` is on. Both are in `requirements.txt`.
+
+---
+
+## One-time setup
+
+All settings live in `config.yaml`.
+
+### 1. Point the form at your vault
+
+```yaml
+vault:
+  path: "C:\\Users\\you\\Documents\\pensieve-vault"   # empty = data/vault inside this project
+  papers_folder: "Papers"
+  git_autopush: false
+```
+
+The folder can be empty. In Obsidian, choose **Open folder as vault** and pick it.
+
+> Keep the vault **outside OneDrive/Dropbox** if it's a git repo: cloud sync can corrupt the `.git`
+> folder. GitHub is the backup.
+
+### 2. (Optional) Push to GitHub on every save
+
+1. Make the vault a git repo with a GitHub remote, and do one manual `git push` so your credentials are saved.
+2. Set `git_autopush: true`.
+
+Each save then commits that one note and pushes in the background. A line under the Save button shows
+"Pushed at 14:02", or the error if a push fails. If you're offline, the note is still saved and
+committed locally, and it goes up with the next save.
+
+### 3. (Optional) Zotero lookup
+
+```yaml
+zotero:
+  enabled: true
+  local_api: "http://localhost:23119/api"
+```
+
+This needs Zotero 7 or later, **open**, with *Settings → Advanced → "Allow other applications on this
+computer to communicate with Zotero"* ticked. Type a title, author or year into **Find in Zotero**, then
+click a result. Title, authors, year, DOI and URL are filled in, and the note is linked to the Zotero
+item (a `zotero_key` property plus an "Open in Zotero" link). Lookup is read-only; nothing in Zotero is changed.
+
+### 4. Move your existing notes into the vault (once)
+
+```bash
+python scripts/migrate_to_vault.py           # dry run: shows what would happen
+python scripts/migrate_to_vault.py --write   # writes the notes
+```
+
+This reads both your form entries (`data/_form_entries/*.json`) and any hand-written `.docx` notes
+under `data/inbox/notes/`:
+- One note is created per paper (per Heading 3 in the docs).
+- Word docs that the form generated are skipped, because their JSON is imported instead.
+- The same paper found in two places is merged into one note.
+- Text sitting under a theme heading but outside any paper heading is kept in `_Unsorted/` in the vault.
+- A report is written to `data/_local/migration_report.md`. Nothing in `data/` is changed.
+
+It's safe to re-run: notes are matched by paper, so a second run merges into existing notes instead
+of duplicating them.
 
 ---
 
@@ -27,111 +84,102 @@ to stop.
 
 | Field | Notes |
 |-------|-------|
-| **Bucket** | Top-level folder. Presets come from `taxonomy.csv` in the project root. |
-| **Subtopic** | Pick a preset, or choose “+ Add new subtopic…” to type a new one (becomes a folder + the Heading 2). |
-| **Semester** | Term (Fall / Spring / Summer) + Year. Combined into the filename as `<year>_<term>`. |
+| **Bucket** | Top-level folder. Presets come from `taxonomy.csv`. |
+| **Subtopic** | Pick a preset, or "+ Add new subtopic…". New subtopics are saved to `taxonomy.csv` for next time. |
+| **Semester** | Term + year, stored on the note. |
+| **Find in Zotero** | Optional. Fills in the fields below and links the note to the Zotero item. |
 | **Paper title** | Required. |
-| **Short author** | Optional, used in the Heading 3, e.g. `Chen et al.` |
+| **Short author** | e.g. `Chen et al.`; used in the file name and byline. |
 | **Year** | Required, 4 digits. |
-| **Full authors** | Optional, semicolon-separated, written on an `Authors:` line. |
-| **URL / DOI** | Optional. URL must start with `http(s)://`. |
-| **Notes** | One or more sections (bold header) each with one or more bullet points. At least one point required. |
-
-Validation blocks saving until the required fields are present and well-formed; offending fields are
-outlined.
+| **Full authors** | Semicolon-separated. |
+| **URL / DOI** | Optional. |
+| **Notes** | Sections (headers) each with bullet points. At least one point is required. |
 
 ---
 
 ## What it writes
 
-On **Save**, the form does two things:
+On **Save**:
 
-1. **Source of truth** — appends the entry to a JSON file at:
+1. **A vault note** (the source of truth):
    ```
-   data/_form_entries/<bucket>__<subtopic>__<year>_<term>.json
+   <vault>/Papers/<bucket>/<subtopic>/<Author Year - Title>.md
    ```
-2. **Generated doc** — (re)builds that subtopic/semester Word doc from the JSON, at:
-   ```
-   data/inbox/notes/<BUCKET>/<SUBTOPIC>/<YEAR>_<TERM>.docx
-   ```
+   If a note for the same paper already exists, the new sections are **added to it** instead of creating
+   a duplicate. The toast says "Added to existing note", and an **Open in Obsidian** link appears under
+   the Save button.
+2. **A git commit + push** of that note, if `git_autopush` is on.
+3. **A backup log entry** in `data/_form_entries/<bucket>__<subtopic>__<year>_<term>.json`.
+4. **The legacy `.docx`** for that subtopic/semester, if `form.write_docx` is on. This keeps the
+   older `.docx`-based search pipeline fed during the transition.
 
-Example: bucket `01_Example_Bucket`, subtopic `Example Subtopic A`, Fall 2026 →
-```
-data/inbox/notes/01_Example_Bucket/Example Subtopic A/2026_fall.docx
-```
+### Note format
 
-The doc structure matches the indexer’s expectations:
-
-```
-## Example Subtopic A                       ← Heading 2 (subtopic / theme)
-
-### Paper title (Chen et al., 2021)         ← Heading 3 (Title (Authors, Year))
-https://example.com/paper
-DOI: 10.xxxx/xxxxx
-**Authors:** Wen Chen; Diogo Pacheco
-**Abstract**
-- a note point
-- another point
-```
-
+```markdown
 ---
+type: paper
+pensieve_id: chen-2021-neutral-bots-probe-political-bias-on
+title: Neutral bots probe political bias on social media
+authors: [Wen Chen, Diogo Pacheco, Filippo Menczer]
+author_short: Chen et al.
+year: 2021
+bucket: 01_Example_Bucket
+subtopic: Bots and Audits
+semester: Fall 2026
+doi: 10.1038/s41467-021-25738-6
+zotero_key: ABCD1234
+tags: [pensieve/paper]
+---
+# Neutral bots probe political bias on social media
 
-## How it fits the pipeline
+**Chen et al. (2021)** · [DOI](https://doi.org/...) · [Zotero](zotero://select/library/items/ABCD1234)
 
-The indexer (`src/index_notes.py`) scans `data/inbox/notes/` **recursively** and reads the theme/paper
-from the **headings inside each doc**, not from the folder path. So:
+## Summary
 
-- Form-generated docs and hand-written docs are indexed identically.
-- You can use both methods side by side.
-- Each doc is tracked by its own path, so methods never collide.
+## Notes
+### Methods
+- Drifter bots seeded with news accounts
 
-After adding notes, run the usual pipeline:
-
-```bash
-python scripts/update_and_deploy.py --skip-upload   # local
-# or, with cloud upload configured:
-python scripts/update_and_deploy.py
+## Cards
 ```
+
+- **Properties** (the block between `---` lines) show up in Obsidian's Properties panel, and you can
+  filter and sort by them.
+- **`## Notes`** is yours. Edit freely in Obsidian.
+- **`## Summary`** and **`## Cards`** are reserved for Pensieve to fill in later (LLM summaries and
+  Anki flashcards). You can edit them too.
 
 ---
 
 ## Customising the taxonomy
 
-Edit **`taxonomy.csv`** in the project root — no Python needed. Each row defines one subtopic;
-repeat the bucket columns for each subtopic it contains:
+Edit **`taxonomy.csv`** in the project root:
 
 ```csv
 bucket_folder,bucket_title,subtopic
 01_My_Research_Area,My Research Area,Subtopic A
 01_My_Research_Area,My Research Area,Subtopic B
 02_Another_Area,Another Area,Subtopic C
-02_Another_Area,Another Area,Subtopic D
 ```
 
 | Column | Description |
 |--------|-------------|
-| `bucket_folder` | On-disk folder name (e.g. `01_Platform_Design`) |
+| `bucket_folder` | Folder name in the vault (e.g. `01_Platform_Design`) |
 | `bucket_title` | Display name shown in the form dropdown |
-| `subtopic` | Preset subtopic name — also the subfolder name and Heading 2 text |
+| `subtopic` | Preset subtopic, which is also the subfolder name |
 
-The CSV is loaded fresh each time the form server starts. Subtopics are also free-text in the form
-(via "+ Add new subtopic…"), so the CSV is just for convenient presets — you don't need to restart
-the server to use a new subtopic, but do add it to the CSV if you want it to appear as a dropdown
-option next time.
-
-Other tunables near the top of `scripts/note_form.py`: `TERMS`, `YEAR_MIN`, `YEAR_MAX`,
-`DEFAULT_SECTIONS`, and `PORT`.
+Other tunables near the top of `scripts/note_form.py`: `TERMS`, `YEAR_MIN`, `YEAR_MAX` and
+`DEFAULT_SECTIONS`. The port is `form.port` in `config.yaml`.
 
 ---
 
 ## Notes & design choices
 
-- **The JSON is the source of truth.** To fix a typo, edit the relevant file in `data/_form_entries/`
-  and re-save through the form; the doc regenerates from it. The docs are disposable outputs.
-- **Filename safety.** Characters Windows forbids in paths (e.g. `/` in a subtopic) are replaced with `-`
-  in the folder name, while the Heading 2 inside the doc keeps the original text.
-- **Repo root detection.** The script walks up from its own location looking for `data/inbox/notes`. If
-  that fails, set `PENSIEVE_ROOT` near the top of `note_form.py` to an absolute path.
+- **The vault is the source of truth.** Fix typos directly in Obsidian. The JSON log and `.docx` files
+  are backups/exports.
+- **File names** are `Surname Year - Title.md`, with characters that Windows or Obsidian links can't
+  handle replaced by `-`. The full title is kept in the note's properties.
+- **Repo root detection.** The script walks up from its own location looking for `config.yaml`.
 
 ---
 
@@ -140,7 +188,6 @@ Other tunables near the top of `scripts/note_form.py`: `TERMS`, `YEAR_MIN`, `YEA
 - **Taskbar/Start:** right-click `Note Generator.bat` → *Create shortcut*, then pin the shortcut to the
   taskbar or Start.
 - **Windows search:** drop a shortcut into
-  `%AppData%\Microsoft\Windows\Start Menu\Programs` and rename it (e.g. “Pensieve Note Form”) so it
+  `%AppData%\Microsoft\Windows\Start Menu\Programs` and rename it (e.g. "Pensieve Note Form") so it
   appears when you press the Windows key and type.
-- **Browser bookmark:** bookmark `http://127.0.0.1:8765`, but remember the server must be running first
-  (via the script or `.bat`).
+- **Browser bookmark:** bookmark `http://127.0.0.1:8765`, but remember the server must be running first.

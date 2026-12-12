@@ -6,67 +6,75 @@ A tiny local web app to add research-paper notes without hand-formatting Word do
 WHAT IT DOES
 ------------
 1. Opens a clean form in your browser.
-2. You pick Bucket -> Subtopic (dependent dropdowns) -> Semester, then enter paper
+2. Optionally search your Zotero library to pre-fill the paper's details.
+3. You pick Bucket -> Subtopic (dependent dropdowns) -> Semester, then enter paper
    metadata and write notes in sections (Abstract, Background, Methods, Results, etc.).
-3. On submit it:
-     - appends the entry to a per-(subtopic, semester) JSON file (the SOURCE OF TRUTH), and
-     - regenerates that subtopic/semester .docx in your EXACT format, written to
-       data/inbox/notes/<BUCKET>/<SUBTOPIC>/<SEMESTER>.docx
-
-DOC LAYOUT
-----------
-    data/inbox/notes/
-      01_Platform_Design_and_Levers/
-        Algorithmic Feed and Ranking Logic/
-          semester_2.docx        <- generated
-        Design Features and UI-UX/
-          semester_2.docx
-      ...
+4. On save it:
+     - writes one markdown note for the paper into your Obsidian vault
+       (<vault>/Papers/<BUCKET>/<SUBTOPIC>/<Author Year - Title>.md),
+     - optionally commits and pushes the vault with git (vault.git_autopush),
+     - appends the entry to data/_form_entries/ (a backup log), and
+     - optionally regenerates the legacy subtopic/semester .docx (form.write_docx).
 
 HOW TO RUN
 ----------
-    python scripts/note_form.py    (or double-click "Note Generator_run as admin.bat" in repo root)
+    python scripts/note_form.py    (or double-click "Note Generator.bat" in the repo root)
 
 Then your browser opens at http://127.0.0.1:8765
 Leave the window open while you use it; press Ctrl+C to stop.
 
 CONFIG
 ------
-PENSIEVE_ROOT auto-detects by walking up from this file looking for data/inbox/notes.
-Override below if needed. Your existing docs are NEVER touched — only generated docs are written.
+Settings live in config.yaml under `vault:`, `zotero:` and `form:`.
+PENSIEVE_ROOT auto-detects by walking up from this file looking for config.yaml.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import subprocess
+import sys
+import threading
 import webbrowser
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
+from urllib.error import URLError
+from urllib.parse import urlparse, parse_qs, quote, urlencode
+from urllib.request import urlopen
 
-from docx import Document
-from docx.oxml.ns import qn
-from docx.oxml import OxmlElement
+import yaml
 
 
 # ============ CONFIG ============
 def _detect_root() -> Path:
     here = Path(__file__).resolve()
     for parent in [here.parent, *here.parents]:
-        if (parent / "data" / "inbox" / "notes").exists():
+        if (parent / "config.yaml").exists() or (parent / "data" / "inbox" / "notes").exists():
             return parent
-    return Path(
-        r"C:\Users\rmirza\Documents\OneDrive\Documents"
-        r"\Work, Research, Articles and Blog Posts\PhD\Pensieve"
-    )
+    return here.parent.parent
 
 
 PENSIEVE_ROOT = _detect_root()
+sys.path.insert(0, str(PENSIEVE_ROOT / "src"))
+from vault import PaperNote, Section, vault_from_config  # noqa: E402
+
+CONFIG = yaml.safe_load((PENSIEVE_ROOT / "config.yaml").read_text(encoding="utf-8")) \
+    if (PENSIEVE_ROOT / "config.yaml").exists() else {}
+VAULT = vault_from_config(CONFIG, PENSIEVE_ROOT)
+VAULT_CFG = CONFIG.get("vault", {}) or {}
+ZOTERO_CFG = CONFIG.get("zotero", {}) or {}
+FORM_CFG = CONFIG.get("form", {}) or {}
+
+GIT_AUTOPUSH = bool(VAULT_CFG.get("git_autopush", False))
+ZOTERO_ENABLED = bool(ZOTERO_CFG.get("enabled", True))
+ZOTERO_API = str(ZOTERO_CFG.get("local_api", "http://localhost:23119/api")).rstrip("/")
+WRITE_DOCX = bool(FORM_CFG.get("write_docx", False))
+
 NOTES_DIR = PENSIEVE_ROOT / "data" / "inbox" / "notes"
-DATA_DIR = PENSIEVE_ROOT / "data" / "_form_entries"  # JSON source of truth
-PORT = 8765
+DATA_DIR = PENSIEVE_ROOT / "data" / "_form_entries"  # append-only backup log of form saves
+PORT = int(FORM_CFG.get("port", 8765))
 
 # Full taxonomy: bucket folder name -> (display title, [subtopics]).
 # Subtopic strings are used BOTH as the on-disk folder name and the Heading 2 text.
@@ -100,7 +108,21 @@ def _load_taxonomy(csv_path: Path) -> dict[str, dict]:
     return taxonomy
 
 
-TAXONOMY = _load_taxonomy(PENSIEVE_ROOT / "taxonomy.csv")
+TAXONOMY_CSV = PENSIEVE_ROOT / "taxonomy.csv"
+TAXONOMY = _load_taxonomy(TAXONOMY_CSV)
+
+
+def remember_subtopic(bucket: str, subtopic: str) -> None:
+    """Add a new subtopic to taxonomy.csv so it appears in the dropdown next time."""
+    if bucket not in TAXONOMY or subtopic in TAXONOMY[bucket]["subtopics"]:
+        return
+    import csv
+    TAXONOMY[bucket]["subtopics"].append(subtopic)
+    needs_newline = TAXONOMY_CSV.read_bytes()[-1:] not in (b"\n", b"")
+    with open(TAXONOMY_CSV, "a", newline="", encoding="utf-8") as f:
+        if needs_newline:
+            f.write("\n")
+        csv.writer(f).writerow([bucket, TAXONOMY[bucket]["title"], subtopic])
 
 
 DEFAULT_SECTIONS = ["Abstract", "Background", "Research Questions", "Methods", "Results", "Discussion"]
@@ -169,9 +191,145 @@ def save_entries(bucket: str, subtopic: str, semester: str, entries: list[dict])
     )
 
 
-# ---------- DOCX generation ----------
+# ---------- Vault note ----------
 
-def _add_bullet(doc: Document, text: str) -> None:
+def note_from_form(data: dict) -> PaperNote:
+    bucket = data["bucket"]
+    meta = {
+        "title": data.get("title", "").strip(),
+        "authors": data.get("authors_full", "").strip(),
+        "author_short": data.get("author_short", "").strip(),
+        "year": str(data.get("year", "")).strip(),
+        "bucket": bucket,
+        "bucket_title": TAXONOMY.get(bucket, {}).get("title", ""),
+        "subtopic": data.get("subtopic", "").strip(),
+        "semester": data.get("semester", "").strip(),
+        "doi": data.get("doi", "").strip(),
+        "url": data.get("url", "").strip(),
+        "zotero_key": data.get("zotero_key", "").strip(),
+        "source": "form",
+    }
+    sections = [Section.from_points(s.get("name", ""), s.get("points", [])) for s in data.get("sections", [])]
+    return PaperNote(meta=meta, sections=[s for s in sections if s.lines])
+
+
+def obsidian_link(path: Path) -> str:
+    return "obsidian://open?path=" + quote(str(path.resolve()), safe="")
+
+
+# ---------- Git (vault auto-push) ----------
+
+GIT_STATUS = {"state": "off" if not GIT_AUTOPUSH else "idle", "message": ""}
+_git_lock = threading.Lock()
+
+
+def _git(*args: str, timeout: int = 60) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(VAULT.root), *args],
+        capture_output=True, text=True, timeout=timeout,
+    )
+
+
+def git_commit_and_push(path: Path, title: str, verb: str = "Add") -> str:
+    """Commit the note now; push in the background so the form stays responsive."""
+    if not GIT_AUTOPUSH:
+        return ""
+    if not (VAULT.root / ".git").exists():
+        GIT_STATUS.update(state="error", message="Vault is not a git repo, so nothing was pushed.")
+        return GIT_STATUS["message"]
+    try:
+        _git("add", "--", str(path.relative_to(VAULT.root)))
+        res = _git("commit", "-m", f"{verb} note: {title[:70]}")
+        if res.returncode not in (0, 1):   # 1 = nothing to commit
+            GIT_STATUS.update(state="error", message=(res.stderr or res.stdout).strip()[:300])
+            return "Commit failed: " + GIT_STATUS["message"]
+    except Exception as e:  # noqa: BLE001
+        GIT_STATUS.update(state="error", message=str(e))
+        return f"Commit failed: {e}"
+
+    def push():
+        with _git_lock:
+            GIT_STATUS.update(state="pushing", message="Pushing to GitHub…")
+            try:
+                r = _git("push", timeout=120)
+                if r.returncode == 0:
+                    GIT_STATUS.update(state="ok", message=f"Pushed at {datetime.now():%H:%M}")
+                else:
+                    GIT_STATUS.update(state="error",
+                                      message="Push failed (saved and committed locally; it will go up with the next save): "
+                                              + (r.stderr or r.stdout).strip()[:300])
+            except Exception as e:  # noqa: BLE001
+                GIT_STATUS.update(state="error", message=f"Push failed: {e}")
+
+    threading.Thread(target=push, daemon=True).start()
+    return "Committed · pushing to GitHub"
+
+
+# ---------- Zotero (local API, read-only) ----------
+
+def _zotero_get(path: str, params: dict) -> list | dict:
+    url = f"{ZOTERO_API}{path}?{urlencode(params)}"
+    with urlopen(url, timeout=6) as r:   # noqa: S310 - localhost only
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _short_authors(lastnames: list[str]) -> str:
+    if not lastnames:
+        return ""
+    if len(lastnames) == 1:
+        return lastnames[0]
+    if len(lastnames) == 2:
+        return f"{lastnames[0]} and {lastnames[1]}"
+    return f"{lastnames[0]} et al."
+
+
+def zotero_item_to_fields(item: dict) -> dict:
+    d = item.get("data", item)
+    creators = [c for c in d.get("creators", []) if c.get("creatorType") in ("author", "editor", None)]
+    authors = [c for c in creators if c.get("creatorType") == "author"] or creators
+    full = [c.get("name") or f"{c.get('firstName', '')} {c.get('lastName', '')}".strip() for c in authors]
+    last = [c.get("name") or c.get("lastName", "") for c in authors]
+    year = ""
+    m = re.search(r"\b(19|20)\d{2}\b", d.get("date", "") or item.get("meta", {}).get("parsedDate", ""))
+    if m:
+        year = m.group(0)
+    doi = d.get("DOI", "")
+    if not doi:
+        dm = re.search(r"DOI:\s*(10\.\S+)", d.get("extra", ""), re.I)
+        doi = dm.group(1) if dm else ""
+    return {
+        "zotero_key": item.get("key", d.get("key", "")),
+        "title": d.get("title", ""),
+        "authors_full": "; ".join(a for a in full if a),
+        "author_short": _short_authors([n for n in last if n]),
+        "year": year,
+        "doi": doi,
+        "url": d.get("url", ""),
+        "item_type": d.get("itemType", ""),
+        "publication": d.get("publicationTitle", "") or d.get("bookTitle", "") or d.get("publisher", ""),
+    }
+
+
+def zotero_search(q: str) -> dict:
+    if not ZOTERO_ENABLED:
+        return {"ok": False, "error": "Zotero lookup is turned off in config.yaml."}
+    try:
+        items = _zotero_get("/users/0/items/top", {"q": q, "qmode": "titleCreatorYear", "limit": 12})
+    except (URLError, TimeoutError, OSError):
+        return {"ok": False, "error": "Can't reach Zotero. Is it open, with 'Allow other applications "
+                                      "on this computer to communicate with Zotero' turned on?"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"Zotero lookup failed: {e}"}
+    results = [zotero_item_to_fields(i) for i in items
+               if i.get("data", {}).get("itemType") not in ("note", "attachment", "annotation")]
+    return {"ok": True, "results": results}
+
+
+# ---------- DOCX generation (optional legacy export) ----------
+
+def _add_bullet(doc, text: str) -> None:
+    from docx.oxml.ns import qn
+    from docx.oxml import OxmlElement
     p = doc.add_paragraph(style="List Paragraph")
     p.add_run(text)
     pPr = p._p.get_or_add_pPr()
@@ -182,12 +340,13 @@ def _add_bullet(doc: Document, text: str) -> None:
     pPr.append(numPr)
 
 
-def _add_bold_line(doc: Document, text: str) -> None:
+def _add_bold_line(doc, text: str) -> None:
     p = doc.add_paragraph(style="Normal")
     p.add_run(text).bold = True
 
 
 def build_docx(bucket: str, subtopic: str, semester: str, entries: list[dict]) -> Path:
+    from docx import Document
     doc = Document()
     doc.add_paragraph(subtopic, style="Heading 2")
 
@@ -278,9 +437,12 @@ def render_form() -> str:
     taxonomy_js = json.dumps({b: meta["subtopics"] for b, meta in TAXONOMY.items()})
     default_sections_js = json.dumps(DEFAULT_SECTIONS)
     term_opts = "".join(f'<option value="{t}">{t}</option>' for t in TERMS)
+    this_year = datetime.now().year
     year_opts = "".join(
-        f'<option value="{y}">{y}</option>' for y in range(YEAR_MIN, YEAR_MAX + 1)
+        f'<option value="{y}"{" selected" if y == this_year else ""}>{y}</option>'
+        for y in range(YEAR_MIN, YEAR_MAX + 1)
     )
+    zotero_on = "true" if ZOTERO_ENABLED else "false"
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -340,13 +502,25 @@ def render_form() -> str:
   .meta {{ font-size:12px; color:var(--muted); }}
   .pathline {{ font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px;
     color:var(--muted); word-break:break-all; }}
+  .pathline a, .toast a {{ color:inherit; font-weight:700; }}
+  .zot {{ display:flex; gap:8px; }}
+  .zot input {{ flex:1; }}
+  .zot-results {{ margin-top:8px; border:1px solid var(--line); border-radius:9px; overflow:hidden; display:none; }}
+  .zot-item {{ padding:9px 12px; cursor:pointer; border-bottom:1px solid var(--line); background:var(--panel-2); }}
+  .zot-item:last-child {{ border-bottom:none; }}
+  .zot-item:hover {{ background:#262b36; }}
+  .zot-item .t {{ font-weight:600; }}
+  .zot-item .s {{ font-size:12.5px; color:var(--muted); }}
+  .zot-linked {{ font-size:12.5px; color:var(--accent-2); margin-top:6px; display:none; }}
+  .gitline {{ font-size:12px; color:var(--muted); margin-top:6px; }}
+  .gitline.err {{ color:var(--danger); }}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <h1><span class="brain">&#129504;</span>Pensieve &middot; Add a Note</h1>
-    <p>Bucket &rarr; subtopic &rarr; semester, then the paper. A correctly-formatted doc lands in the right folder.</p>
+    <p>Bucket &rarr; subtopic &rarr; semester, then the paper. Each paper becomes a note in your Obsidian vault.</p>
   </header>
 
   <div class="card">
@@ -368,11 +542,21 @@ def render_form() -> str:
         <select id="term">{term_opts}</select>
         <select id="year_sem">{year_opts}</select>
       </div>
-      <div class="hint">Becomes the filename, e.g. <code>2026_fall.docx</code>. Reuse a term+year to add to that doc.</div>
+      <div class="hint">Saved on the note, so you can see what you read each term.</div>
     </div>
   </div>
 
   <div class="card">
+    <div class="field" id="zot-field">
+      <label>Find in Zotero (optional)</label>
+      <div class="zot">
+        <input id="zot-q" placeholder="Search your Zotero library by title, author or year&hellip;">
+        <button class="btn secondary" type="button" onclick="zoteroSearch()">Search</button>
+      </div>
+      <div class="zot-results" id="zot-results"></div>
+      <div class="zot-linked" id="zot-linked"></div>
+      <input type="hidden" id="zotero_key">
+    </div>
     <div class="field">
       <label class="req">Paper title</label>
       <input id="title" placeholder="e.g. Neutral bots probe political bias on social media">
@@ -411,11 +595,12 @@ def render_form() -> str:
   </div>
 
   <div class="actions">
-    <button class="btn" type="button" onclick="submitNote()">Save note &amp; regenerate doc</button>
+    <button class="btn" type="button" onclick="submitNote()">Save note</button>
     <button class="btn secondary" type="button" onclick="resetPaper()">Clear paper fields</button>
     <span id="count" class="meta"></span>
   </div>
   <p class="pathline" id="targetpath"></p>
+  <p class="gitline" id="gitline"></p>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -507,8 +692,58 @@ function collect() {{
     authors_full: document.getElementById('authors_full').value.trim(),
     url: document.getElementById('url').value.trim(),
     doi: document.getElementById('doi').value.trim(),
+    zotero_key: document.getElementById('zotero_key').value.trim(),
     sections
   }};
+}}
+
+function esc(s) {{
+  return String(s||'').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
+}}
+
+let ZOT_RESULTS = [];
+async function zoteroSearch() {{
+  const q = document.getElementById('zot-q').value.trim();
+  const box = document.getElementById('zot-results');
+  if (!q) return;
+  box.style.display = 'block';
+  box.innerHTML = '<div class="zot-item"><span class="s">Searching Zotero&hellip;</span></div>';
+  try {{
+    const res = await fetch('/zotero?' + new URLSearchParams({{q}}));
+    const out = await res.json();
+    if (!out.ok) {{ box.innerHTML = '<div class="zot-item"><span class="s">' + esc(out.error) + '</span></div>'; return; }}
+    ZOT_RESULTS = out.results;
+    if (!ZOT_RESULTS.length) {{ box.innerHTML = '<div class="zot-item"><span class="s">No matches.</span></div>'; return; }}
+    box.innerHTML = ZOT_RESULTS.map((r, i) =>
+      '<div class="zot-item" onclick="pickZotero(' + i + ')"><div class="t">' + esc(r.title) + '</div>' +
+      '<div class="s">' + esc(r.author_short || 'Unknown author') + (r.year ? ' &middot; ' + esc(r.year) : '') +
+      (r.publication ? ' &middot; ' + esc(r.publication) : '') + '</div></div>').join('');
+  }} catch (e) {{
+    box.innerHTML = '<div class="zot-item"><span class="s">Zotero lookup failed.</span></div>';
+  }}
+}}
+
+function pickZotero(i) {{
+  const r = ZOT_RESULTS[i];
+  const set = (id, v) => {{ if (v) document.getElementById(id).value = v; }};
+  set('title', r.title); set('author_short', r.author_short); set('year', r.year);
+  set('authors_full', r.authors_full); set('doi', r.doi);
+  if (/^https?:/i.test(r.url||'')) set('url', r.url);
+  document.getElementById('zotero_key').value = r.zotero_key || '';
+  document.getElementById('zot-results').style.display = 'none';
+  const linked = document.getElementById('zot-linked');
+  linked.textContent = 'Linked to Zotero item ' + (r.zotero_key||'') + ' (fields filled in; edit freely).';
+  linked.style.display = 'block';
+}}
+
+async function pollGit(times) {{
+  try {{
+    const out = await (await fetch('/git-status')).json();
+    const line = document.getElementById('gitline');
+    line.textContent = out.state === 'off' ? '' : out.message;
+    line.className = 'gitline' + (out.state === 'error' ? ' err' : '');
+    if (out.state === 'pushing' && times > 0) setTimeout(() => pollGit(times - 1), 1500);
+  }} catch (e) {{}}
 }}
 
 function mark(id, ok) {{
@@ -545,20 +780,25 @@ async function submitNote() {{
   const res = await fetch('/save', {{method:'POST', headers:{{'Content-Type':'application/json'}}, body:JSON.stringify(data)}});
   const out = await res.json();
   if (out.ok) {{
-    toast('Saved &middot; doc regenerated (' + out.count + ' papers in this doc)');
-    document.getElementById('count').textContent = out.count + ' papers in this subtopic/semester.';
-    document.getElementById('targetpath').textContent = 'Wrote: ' + out.doc_path;
+    toast((out.action === 'merged' ? 'Added to existing note' : 'Saved to vault') +
+          (out.git ? ' &middot; ' + esc(out.git) : ''));
+    document.getElementById('targetpath').innerHTML =
+      (out.action === 'merged' ? 'Updated: ' : 'Wrote: ') + esc(out.note_path) +
+      ' &middot; <a href="' + out.obsidian + '">Open in Obsidian</a>';
     resetPaper();
     refreshContext();
+    pollGit(40);
   }} else {{
     toast(out.error || 'Something went wrong', true);
   }}
 }}
 
 function resetPaper() {{
-  ['title','author_short','year','authors_full','url','doi'].forEach(id => {{
+  ['title','author_short','year','authors_full','url','doi','zotero_key','zot-q'].forEach(id => {{
     const e=document.getElementById(id); e.value=''; e.classList.remove('invalid');
   }});
+  document.getElementById('zot-results').style.display = 'none';
+  document.getElementById('zot-linked').style.display = 'none';
   document.getElementById('sections').innerHTML='';
   DEFAULT_SECTIONS.forEach(s => addSection(s));
 }}
@@ -580,9 +820,13 @@ document.getElementById('term').addEventListener('change', refreshContext);
 document.getElementById('year_sem').addEventListener('change', refreshContext);
 document.getElementById('bucket').addEventListener('change', () => {{ populateSubtopics(); refreshContext(); }});
 
+document.getElementById('zot-q').addEventListener('keydown', e => {{ if (e.key === 'Enter') {{ e.preventDefault(); zoteroSearch(); }} }});
+if (!{zotero_on}) document.getElementById('zot-field').style.display = 'none';
+
 populateSubtopics();
 resetPaper();
 refreshContext();
+pollGit(0);
 </script>
 </body>
 </html>"""
@@ -609,8 +853,14 @@ class Handler(BaseHTTPRequestHandler):
             semester = (qs.get("semester") or [""])[0]
             count = None
             if bucket and subtopic and semester:
-                count = len(load_entries(bucket, subtopic, semester))
+                count = VAULT.count(bucket, subtopic, semester)
             self._send(200, json.dumps({"count": count}).encode(), "application/json")
+        elif parsed.path == "/zotero":
+            q = (parse_qs(parsed.query).get("q") or [""])[0].strip()
+            out = zotero_search(q) if q else {"ok": True, "results": []}
+            self._send(200, json.dumps(out).encode(), "application/json")
+        elif parsed.path == "/git-status":
+            self._send(200, json.dumps(GIT_STATUS).encode(), "application/json")
         else:
             self._send(404, b"Not found")
 
@@ -625,15 +875,30 @@ class Handler(BaseHTTPRequestHandler):
             if not ok:
                 self._send(200, json.dumps({"ok": False, "error": msg}).encode(), "application/json")
                 return
-            bucket, subtopic, semester = data["bucket"], data["subtopic"], data["semester"]
+            bucket, subtopic, semester = data["bucket"], data["subtopic"].strip(), data["semester"]
+            data["subtopic"] = subtopic
             data["_saved_at"] = datetime.now().isoformat(timespec="seconds")
+
+            # 1. The vault note (source of truth)
+            note_path, action = VAULT.save(note_from_form(data))
+            remember_subtopic(bucket, subtopic)
+
+            # 2. Backup log + optional legacy .docx
             entries = load_entries(bucket, subtopic, semester)
             entries.append(data)
             save_entries(bucket, subtopic, semester, entries)
-            out = build_docx(bucket, subtopic, semester, entries)
-            self._send(200, json.dumps(
-                {"ok": True, "count": len(entries), "doc_path": str(out)}
-            ).encode(), "application/json")
+            if WRITE_DOCX:
+                build_docx(bucket, subtopic, semester, entries)
+
+            # 3. Commit + push the vault
+            git_msg = git_commit_and_push(note_path, data.get("title", ""), "Update" if action == "merged" else "Add")
+
+            self._send(200, json.dumps({
+                "ok": True, "action": action,
+                "note_path": str(note_path.relative_to(VAULT.root)),
+                "obsidian": obsidian_link(note_path),
+                "git": git_msg,
+            }).encode(), "application/json")
         except Exception as e:  # noqa: BLE001
             self._send(200, json.dumps({"ok": False, "error": str(e)}).encode(), "application/json")
 
@@ -646,10 +911,12 @@ def main():
     print("  Pensieve Note Form")
     print("=" * 60)
     print(f"  Repo root : {PENSIEVE_ROOT}")
-    print(f"  Notes dir : {NOTES_DIR}")
-    print(f"  Entries   : {DATA_DIR}  (JSON source of truth)")
-    if not NOTES_DIR.exists():
-        print("  WARNING: notes dir not found. Edit PENSIEVE_ROOT in this file.")
+    print(f"  Vault     : {VAULT.root}")
+    print(f"  Git push  : {'on' if GIT_AUTOPUSH else 'off'}  |  Zotero: {'on' if ZOTERO_ENABLED else 'off'}"
+          f"  |  Legacy .docx: {'on' if WRITE_DOCX else 'off'}")
+    if not VAULT.root.exists():
+        print("  NOTE: vault folder doesn't exist yet; it will be created on first save.")
+        print("        Set vault.path in config.yaml to point at your Obsidian vault.")
     url = f"http://127.0.0.1:{PORT}"
     print(f"\n  Open: {url}")
     print("  Leave this window open. Press Ctrl+C to stop.\n")

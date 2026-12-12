@@ -24,3 +24,9 @@ Thumbs.db
 
 # B2 download marker
 .b2_downloaded
+
+# Personal data written by Pensieve (keep out of the public template)
+data/_local/*
+!data/_local/.gitkeep
+data/_form_entries/
+data/vault/
