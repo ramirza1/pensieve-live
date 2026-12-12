@@ -30,3 +30,6 @@ data/_local/*
 !data/_local/.gitkeep
 data/_form_entries/
 data/vault/
+
+# Local site builds
+_site/

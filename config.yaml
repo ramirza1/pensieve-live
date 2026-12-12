@@ -60,6 +60,19 @@ form:
 #   add_new_subtopics_to_taxonomy: true   # so the form offers subtopics found in old notes
 
 
+site:
+  # The public search site built by scripts/build_site.py (see SITE_README.md)
+  title: "Pensieve"
+  tagline: "A memory basin for **papers** and **notes**."
+  description: "A searchable archive of the papers I've read and my notes on them."
+  github_url: "https://github.com/ramirza1/pensieve-project-template"
+  home_url: ""               # your website, shown under the description
+  home_label: "See more of my work at"
+  footer: "Built with Pensieve"
+  relay_url: ""              # your Cloudflare Worker URL, for meaning search + AI insights
+  cname: ""                  # custom domain, e.g. pensieve.example.com
+
+
 indexing:
   # Set to true to force full reindex
   force_reindex_notes: false
