@@ -1,0 +1,326 @@
+"""
+Bring the AI summaries made by the old pipeline into the vault.
+
+The old pipeline (summarize_notes.py / summarize_papers.py) saved one JSON file per
+note section and per PDF under data/processed/note_summaries and paper_summaries.
+This script matches them to vault notes and writes them into each note's `## Summary`:
+
+  - a PDF summary (summary of the paper itself) is preferred;
+  - otherwise the summary of your notes on that paper is used;
+  - concepts / keywords go into a `concepts:` property.
+
+PDFs that match no vault note get a new note of their own (no notes yet, just the
+summary), so they stay searchable. Notes whose Summary you've already written or
+edited are left alone unless you pass --overwrite.
+
+Usage
+-----
+    python scripts/import_summaries.py                       # dry run, report only
+    python scripts/import_summaries.py --write
+    python scripts/import_summaries.py --from "D:\\old\\data\\processed" --from "data\\processed"
+
+--from can be given several times (e.g. an older copy of the project); when the same
+item is summarised in more than one place, the newest summary wins. Defaults to
+paths.processed_dir from your config. A report is written to data/_local/summary_import_report.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import difflib
+import json
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from config import load_config, resolve_path  # noqa: E402
+from vault import PaperNote, Vault, vault_from_config  # noqa: E402
+import migrate_to_vault as mig  # noqa: E402  (taxonomy + name mapping helpers)
+
+YEAR_RE = re.compile(r"\b(19|20)\d{2}\b")
+
+
+# ------------------------------------------------------------------ reading caches
+
+def _load_dir(folder: Path, key_field: str) -> dict[str, dict]:
+    """Read every cache JSON in a folder -> {key: summary (with _saved_at)}."""
+    out: dict[str, dict] = {}
+    if not folder.exists():
+        return out
+    for f in folder.glob("*.json"):
+        try:
+            payload = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        s = (payload or {}).get("summary") or {}
+        if not isinstance(s, dict) or s.get("_parse_error"):
+            continue
+        key = str(s.get(key_field) or f.stem)
+        s["_saved_at"] = payload.get("saved_at", 0)
+        s["_cache_file"] = f.name
+        out[key] = s
+    return out
+
+
+def load_caches(dirs: list[Path]) -> tuple[dict[str, dict], dict[str, dict]]:
+    notes: dict[str, dict] = {}
+    papers: dict[str, dict] = {}
+    for d in dirs:
+        for target, sub, key in ((notes, "note_summaries", "doc_id"), (papers, "paper_summaries", "source_file")):
+            for k, s in _load_dir(d / sub, key).items():
+                if k not in target or s["_saved_at"] >= target[k]["_saved_at"]:
+                    target[k] = s
+    return notes, papers
+
+
+# ------------------------------------------------------------------ formatting
+
+def _bullets(items) -> list[str]:
+    if not isinstance(items, list):
+        return []
+    return [f"- {str(x).strip()}" for x in items if str(x).strip()]
+
+
+def format_summary(s: dict, kind: str) -> str:
+    parts = []
+    abstract = (s.get("summary_abstract") or "").strip()
+    if abstract:
+        parts.append(abstract)
+    fields = (
+        [("key_contributions", "Key contributions"), ("methods", "Methods"),
+         ("findings", "Findings"), ("main_findings", "Findings"), ("limitations", "Limitations")]
+        if kind == "paper" else
+        [("key_points", "Key points")]
+    )
+    seen = set()
+    for key, label in fields:
+        b = _bullets(s.get(key))
+        if b and label not in seen:
+            seen.add(label)
+            parts.append(f"**{label}**\n" + "\n".join(b))
+    return "\n\n".join(parts).strip()
+
+
+def concepts_of(s: dict) -> list[str]:
+    vals = []
+    for k in ("concepts", "keywords"):
+        v = s.get(k)
+        if isinstance(v, list):
+            vals += [str(x).strip() for x in v if str(x).strip()]
+    return vals
+
+
+# ------------------------------------------------------------------ matching
+
+def title_key(t: str) -> str:
+    return mig.norm_key(mig.clean_title(t or ""))
+
+
+class Matcher:
+    def __init__(self, notes: list[PaperNote]):
+        self.notes = notes
+        self.by_doi = {}
+        self.by_title: dict[str, list[PaperNote]] = {}
+        for n in notes:
+            doi = str(n.meta.get("doi") or "").lower().strip()
+            if doi:
+                self.by_doi[doi] = n
+            self.by_title.setdefault(title_key(n.meta.get("title", "")), []).append(n)
+        self.keys = [k for k in self.by_title if len(k) >= 12]
+
+    def match(self, title: str, year: str = "", doi: str = "") -> tuple[PaperNote | None, str]:
+        doi = (doi or "").lower().strip()
+        doi = re.sub(r"^(doi:\s*|https?://(dx\.)?doi\.org/)", "", doi)
+        if doi and doi in self.by_doi:
+            return self.by_doi[doi], "doi"
+        k = title_key(title)
+        if len(k) < 12:
+            return None, ""
+        cands = self.by_title.get(k)
+        how = "title"
+        if not cands:
+            # a title that is the start of the other (subtitle dropped on one side)
+            pref = [t for t in self.keys if (t.startswith(k) or k.startswith(t)) and min(len(t), len(k)) >= 25]
+            if len(pref) == 1:
+                cands, how = self.by_title[pref[0]], "title prefix"
+            else:
+                close = difflib.get_close_matches(k, self.keys, n=1, cutoff=0.9)
+                if close:
+                    cands, how = self.by_title[close[0]], "fuzzy title"
+        if not cands:
+            return None, ""
+        if len(cands) > 1 and year:
+            same_year = [c for c in cands if str(c.meta.get("year") or "") == str(year)]
+            cands = same_year or cands
+        return cands[0], how
+
+
+def pdf_title_from_filename(source_file: str) -> tuple[str, str]:
+    """'Folder/Reddit Rules and Rulers_Leibmann et al.pdf' -> ('Reddit Rules and Rulers', 'Leibmann et al.')"""
+    stem = Path(source_file).stem
+    if "_" in stem:
+        t, a = stem.rsplit("_", 1)
+        return t.replace("_", " ").strip(), a.strip()
+    return stem.replace("_", " ").strip(), ""
+
+
+_JUNK_TITLE = re.compile(r"^(microsoft word|untitled|document|\d+$)|\.docx?$|\.pdf$", re.I)
+
+
+def best_pdf_title(s: dict) -> tuple[str, str]:
+    t = (s.get("title") or "").strip()
+    a = (s.get("authors") or "").strip()
+    ft, fa = pdf_title_from_filename(s.get("source_file") or "")
+    if not t or len(t) < 8 or _JUNK_TITLE.search(t):
+        t = ft
+    return t, a or fa
+
+
+# ------------------------------------------------------------------ main
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--write", action="store_true", help="Write summaries into the vault (default: dry run).")
+    ap.add_argument("--from", dest="sources", action="append", default=[],
+                    help="A processed/ folder holding note_summaries and paper_summaries (repeatable).")
+    ap.add_argument("--vault", default="", help="Vault folder (overrides config).")
+    ap.add_argument("--overwrite", action="store_true", help="Replace summaries already in notes.")
+    ap.add_argument("--no-new-notes", action="store_true", help="Don't create notes for unmatched PDFs.")
+    args = ap.parse_args()
+
+    cfg = load_config(ROOT)
+    vault = Vault(Path(args.vault)) if args.vault else vault_from_config(cfg, ROOT)
+    dirs = [Path(s) for s in args.sources] or [
+        resolve_path(ROOT, (cfg.get("paths", {}) or {}).get("processed_dir"), "data/processed")]
+
+    mig.TAXONOMY_CSV = resolve_path(ROOT, (cfg.get("paths", {}) or {}).get("taxonomy"), "taxonomy.csv")
+    taxonomy = mig.load_taxonomy()
+    mapper = mig.Mapper(taxonomy, cfg.get("migration", {}) or {})
+    titles = {b: m["title"] for b, m in taxonomy.items()}
+
+    note_caches, paper_caches = load_caches(dirs)
+    notes = list(vault.iter_notes())
+    matcher = Matcher(notes)
+
+    print("=" * 64)
+    print(f"  Import old summaries into the vault   ({'WRITE' if args.write else 'DRY RUN'})")
+    print("=" * 64)
+    print(f"  Vault          : {vault.root}  ({len(notes)} notes)")
+    for d in dirs:
+        print(f"  Summaries from : {d}")
+    print(f"  Note summaries : {len(note_caches)}   Paper (PDF) summaries: {len(paper_caches)}\n")
+
+    # What each vault note will get: pensieve_id -> (summary_md, source, concepts)
+    plan: dict[str, dict] = {}
+    rows, unmatched_notes, new_notes = [], [], []
+    how_counts = Counter()
+
+    for s in paper_caches.values():
+        if not (s.get("summary_abstract") or "").strip():
+            continue
+        title, authors = best_pdf_title(s)
+        n, how = matcher.match(title, str(s.get("year") or ""), str(s.get("doi") or ""))
+        if n is None:
+            new_notes.append(s)
+            continue
+        how_counts[f"PDF by {how}"] += 1
+        plan[n.pensieve_id] = {"note": n, "md": format_summary(s, "paper"), "source": "paper",
+                               "concepts": concepts_of(s), "from": s.get("source_file", "")}
+
+    for s in note_caches.values():
+        if not (s.get("summary_abstract") or "").strip():
+            continue
+        title = s.get("paper_title") or s.get("doc_anchor") or ""
+        n, how = matcher.match(title, str(s.get("paper_year") or ""))
+        if n is None:
+            unmatched_notes.append(title)
+            continue
+        how_counts[f"notes by {how}"] += 1
+        entry = plan.get(n.pensieve_id)
+        if entry is None:
+            plan[n.pensieve_id] = {"note": n, "md": format_summary(s, "notes"), "source": "notes",
+                                   "concepts": concepts_of(s), "from": s.get("source_file", "")}
+        else:   # paper summary wins; just add concepts
+            entry["concepts"] += concepts_of(s)
+
+    written = skipped_existing = 0
+    for pid, e in plan.items():
+        n: PaperNote = e["note"]
+        has_summary = bool(n.summary.strip())
+        action = "skip (already has a summary)" if has_summary and not args.overwrite else "add"
+        if action == "add" and args.write:
+            n.summary = e["md"]
+            n.meta["summary_source"] = e["source"]
+            if e["concepts"]:
+                merged = list(dict.fromkeys([*(n.meta.get("concepts") or []), *e["concepts"]]))[:15]
+                n.meta["concepts"] = merged
+            n.path.write_text(n.to_markdown(), encoding="utf-8")
+            written += 1
+        if action != "add":
+            skipped_existing += 1
+        rows.append((n.meta.get("title", ""), e["source"], action))
+
+    created = []
+    if not args.no_new_notes:
+        for s in new_notes:
+            title, authors = best_pdf_title(s)
+            rel = str(s.get("source_file") or "").replace("\\", "/")
+            folders = rel.split("/")[:-1]
+            bucket = mapper.bucket(folders[0]) if folders else "Unsorted"
+            sub = mapper.subtopic(bucket, folders[1]) if len(folders) > 1 else ""
+            year = str(s.get("year") or "")
+            if not YEAR_RE.fullmatch(year):
+                m = YEAR_RE.search(year)
+                year = m.group(0) if m else ""
+            note = PaperNote(meta={
+                "title": mig.clean_title(title),
+                "authors": authors,
+                "author_short": authors if len(authors) < 40 else "",
+                "year": year,
+                "bucket": bucket, "bucket_title": titles.get(bucket, ""),
+                "subtopic": sub,
+                "doi": s.get("doi") or "",
+                "source": "pdf",
+                "pdf_file": rel,
+                "summary_source": "paper",
+                "concepts": concepts_of(s)[:15],
+            }, summary=format_summary(s, "paper"))
+            loc = vault.folder_for(note.meta)
+            if args.write:
+                path, act = vault.save(note)
+                loc = path
+            created.append((note.meta["title"], str(loc.relative_to(vault.root)) if loc.is_relative_to(vault.root) else str(loc)))
+
+    print(f"  Matched to vault notes : {len(plan)}  ({', '.join(f'{k}: {v}' for k, v in sorted(how_counts.items()))})")
+    print(f"  Summaries {'written' if args.write else 'to write'} : {written if args.write else len(plan) - skipped_existing}"
+          f"   (already had one, left alone: {skipped_existing})")
+    print(f"  New notes for PDFs with no notes : {len(created) if not args.no_new_notes else 0}"
+          + ("" if not args.no_new_notes else "  (--no-new-notes)"))
+    print(f"  Note summaries with no matching vault note : {len(unmatched_notes)}")
+
+    report = ROOT / "data" / "_local" / "summary_import_report.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    lines = [f"# Summary import ({'written' if args.write else 'dry run'})", "",
+             f"- Vault: `{vault.root}` ({len(notes)} notes)",
+             f"- Note summaries: {len(note_caches)} · PDF summaries: {len(paper_caches)}",
+             f"- Matched: {len(plan)} · New PDF notes: {len(created)} · Unmatched note summaries: {len(unmatched_notes)}", "",
+             "## Notes getting a summary", "", "| Title | Summary from | Action |", "|---|---|---|"]
+    lines += [f"| {t.replace('|', '/')} | {src} | {a} |" for t, src, a in sorted(rows)]
+    lines += ["", "## New notes for PDFs without notes", "", "| Title | Vault location |", "|---|---|"]
+    lines += [f"| {t.replace('|', '/')} | {loc} |" for t, loc in sorted(created)]
+    if unmatched_notes:
+        lines += ["", "## Note summaries that matched no vault note", ""]
+        lines += [f"- {t}" for t in sorted(set(unmatched_notes))]
+    report.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"\n  Report: {report}")
+    if not args.write:
+        print("  Dry run only. Re-run with --write to update the vault.")
+
+
+if __name__ == "__main__":
+    main()

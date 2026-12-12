@@ -110,7 +110,16 @@ python scripts/migrate_to_vault.py           # dry run
 python scripts/migrate_to_vault.py --write
 ```
 
-Set `vault.path` in `config.yaml` first. Buckets and subtopics come from `taxonomy.csv`. For setup
+Set `vault.path` (in `config.local.yaml`) first.
+
+**Bringing over AI summaries from the old pipeline (once):** if you used the earlier
+`summarize_notes.py` / `summarize_papers.py`, their summaries can be copied into each note's
+`## Summary` (PDF summaries preferred; PDFs with no notes get a note of their own):
+
+```bash
+python scripts/import_summaries.py --from data/processed            # dry run
+python scripts/import_summaries.py --from data/processed --write
+``` Buckets and subtopics come from `taxonomy.csv`. For setup
 (vault, git, Zotero) and the note format, see [`NOTE_GENERATOR_README.md`](NOTE_GENERATOR_README.md).
 
 ### Notes (`data/inbox/notes/`)
