@@ -1,9 +1,15 @@
 # Pensieve Configuration
 # See README.md for full documentation
+#
+# Put YOUR settings (vault path, taxonomy file, etc.) in config.local.yaml next to this file,
+# using the same layout. Values there override this file, so updating Pensieve never clashes
+# with your settings. See config.local.example.yaml.
 
 paths:
   # Source inputs
   notes_dir: "data/inbox/notes"
+  # Buckets/subtopics for the note form (relative to this folder, or absolute)
+  taxonomy: "taxonomy.csv"
   papers_dir: "data/inbox/papers"
 
   # Processed artifacts (summaries, pdf metadata cache)

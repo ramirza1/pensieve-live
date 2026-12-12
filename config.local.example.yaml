@@ -1,0 +1,15 @@
+# Copy this file to config.local.yaml and fill in your own values.
+# Anything here overrides the same setting in config.yaml; list only what you change.
+
+vault:
+  path: 'C:\Users\you\Documents\pensieve-vault'   # your Obsidian vault folder
+  git_autopush: true                                # commit + push the vault on each form save
+
+paths:
+  taxonomy: taxonomy.local.csv                      # your own buckets/subtopics (same columns as taxonomy.csv)
+
+# form:
+#   write_docx: false                               # stop writing the legacy .docx files
+
+# zotero:
+#   enabled: false                                  # hide the "Find in Zotero" box
