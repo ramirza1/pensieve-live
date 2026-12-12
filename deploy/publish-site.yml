@@ -1,0 +1,75 @@
+# Copy this file into your VAULT repo as .github/workflows/publish-site.yml
+#
+# On every push to the vault (e.g. each save from the note form) it:
+#   1. checks out the vault and your Pensieve code,
+#   2. builds the search site (reusing last build's embeddings, so only changed passages are paid for),
+#   3. publishes it to the gh-pages branch of your site repo, which GitHub Pages serves.
+#
+# Needs, in the vault repo (Settings > Secrets and variables > Actions):
+#   secret   OPENAI_API_KEY       for passage embeddings (leave unset for a keyword-only site)
+#   secret   SITE_DEPLOY_TOKEN    fine-grained token with Contents: read & write on the site repo
+#   variable PENSIEVE_CODE_REPO   repo with your Pensieve code + config.local.yaml (e.g. you/pensieve-live)
+#   variable PENSIEVE_CODE_REF    branch of that repo (e.g. main)
+#   variable PENSIEVE_SITE_REPO   repo whose gh-pages branch serves the site (often the same repo)
+
+name: Publish Pensieve site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: publish-site
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the vault
+        uses: actions/checkout@v4
+        with:
+          path: vault
+
+      - name: Check out the Pensieve code
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.PENSIEVE_CODE_REPO }}
+          ref: ${{ vars.PENSIEVE_CODE_REF || 'main' }}
+          path: code
+
+      - name: Fetch the previous build (to reuse embeddings)
+        env:
+          REPO: ${{ vars.PENSIEVE_SITE_REPO || vars.PENSIEVE_CODE_REPO }}
+          TOKEN: ${{ secrets.SITE_DEPLOY_TOKEN }}
+        run: |
+          git clone --depth 1 --branch gh-pages "https://x-access-token:${TOKEN}@github.com/${REPO}.git" site \
+            || { echo "No previous build yet; starting fresh."; mkdir -p site; }
+          rm -rf site/.git
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the site
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          pip install --quiet pyyaml
+          python code/scripts/build_site.py --vault vault --out site
+
+      - name: Publish to gh-pages
+        env:
+          REPO: ${{ vars.PENSIEVE_SITE_REPO || vars.PENSIEVE_CODE_REPO }}
+          TOKEN: ${{ secrets.SITE_DEPLOY_TOKEN }}
+        run: |
+          cd site
+          git init -q -b gh-pages
+          git config user.name "pensieve-bot"
+          git config user.email "pensieve-bot@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Publish site from vault ${GITHUB_SHA::7}"
+          git push -q --force "https://x-access-token:${TOKEN}@github.com/${REPO}.git" gh-pages
+          echo "Published $(jq length data/notes.json) notes."
