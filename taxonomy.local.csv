@@ -1,0 +1,33 @@
+bucket_folder,bucket_title,subtopic
+01_Platform_Design_and_Levers,Platform Design and Levers,Algorithmic Feed and Ranking Logic
+01_Platform_Design_and_Levers,Platform Design and Levers,Design Features and UI/UX
+01_Platform_Design_and_Levers,Platform Design and Levers,Identity and Anonymity Design
+01_Platform_Design_and_Levers,Platform Design and Levers,Platform Affordances and User Actions
+02_Governance_Norms_and_Moderation,"Governance, Norms and Moderation",Content Moderation Models
+02_Governance_Norms_and_Moderation,"Governance, Norms and Moderation","Rules, Norms, and Community Governance"
+02_Governance_Norms_and_Moderation,"Governance, Norms and Moderation","Sanctions, Warnings, and Enforcement Design"
+03_Cognitive_and_Affective_Mechanisms,Cognitive and Affective Mechanisms,Argumentation and Reasoning Functions
+03_Cognitive_and_Affective_Mechanisms,Cognitive and Affective Mechanisms,"Emotion Regulation, Affect, and Incivility"
+03_Cognitive_and_Affective_Mechanisms,Cognitive and Affective Mechanisms,Information Processing and Attention
+03_Cognitive_and_Affective_Mechanisms,Cognitive and Affective Mechanisms,Motivated Reasoning and Confirmation Bias
+03_Cognitive_and_Affective_Mechanisms,Cognitive and Affective Mechanisms,Norm Perception and Social Cognition
+03_Cognitive_and_Affective_Mechanisms,Cognitive and Affective Mechanisms,Political Cognition and Belief Formation
+04_Social_Network_and_Interaction_Dynamics,Social Network and Interaction Dynamics,Community Structure and Network Dynamics
+04_Social_Network_and_Interaction_Dynamics,Social Network and Interaction Dynamics,Group Boundaries and Polarization
+04_Social_Network_and_Interaction_Dynamics,Social Network and Interaction Dynamics,Interaction and Deliberative Dynamics
+05_Prosocial_and_Democratic_Outcomes,Prosocial and Democratic Outcomes,Democratic Pluralism and Legitimacy
+05_Prosocial_and_Democratic_Outcomes,Prosocial and Democratic Outcomes,Discourse and Epistemic Quality
+05_Prosocial_and_Democratic_Outcomes,Prosocial and Democratic Outcomes,Wellbeing and Affective Outcomes
+06_Methods_and_Measurement,Methods and Measurement,Computational Methods
+06_Methods_and_Measurement,Methods and Measurement,Experimental Survey and Quasi-Experimental Designs
+06_Methods_and_Measurement,Methods and Measurement,Measurement Models and Construct Dimensions
+06_Methods_and_Measurement,Methods and Measurement,Network and Interaction Methods
+06_Methods_and_Measurement,Methods and Measurement,Validity Reliability and Methodological Limits
+07_Meta_and_Field_Building,Meta and Field Building,Metascience and Reflexive Scholarship
+07_Meta_and_Field_Building,Meta and Field Building,Prosocial Design Research
+07_Meta_and_Field_Building,Meta and Field Building,Research to Practice and Field Infrastructure
+07_Meta_and_Field_Building,Meta and Field Building,Trust and Safety Field Development
+08_Institutional_Governance_and_Policy,Institutional Governance and Policy,Education and Learning
+08_Institutional_Governance_and_Policy,Institutional Governance and Policy,Institutional Norms and Governance
+08_Institutional_Governance_and_Policy,Institutional Governance and Policy,Labor and Professional Practice
+07_Meta_and_Field_Building,Meta and Field Building,Future of Quantitative Social Science
