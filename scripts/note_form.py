@@ -93,7 +93,7 @@ def _load_taxonomy(csv_path: Path) -> dict[str, dict]:
             "See the example file included with the project."
         )
     taxonomy: dict[str, dict] = {}
-    with open(csv_path, newline="", encoding="utf-8") as f:
+    with open(csv_path, newline="", encoding="utf-8-sig") as f:   # -sig: tolerate a BOM from Excel/PowerShell
         for row in csv.DictReader(f):
             bucket = row["bucket_folder"].strip()
             if not bucket:
