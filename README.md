@@ -77,6 +77,12 @@ The app will open at `http://localhost:8501`.
 
 ## 📁 Organizing Your Content
 
+### 🌐 Search site
+
+The vault can be published as a fast static search site on GitHub Pages, rebuilt automatically
+whenever the vault changes. It has keyword and meaning search, filters, and optional AI insights
+through a small Cloudflare Worker with a daily spending cap. See [`SITE_README.md`](SITE_README.md).
+
 ### 📝 Note Generator + Obsidian vault
 
 The **Note Generator** is a small local web form for entering notes on papers. Each paper becomes
