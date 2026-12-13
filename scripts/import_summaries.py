@@ -10,7 +10,10 @@ This script matches them to vault notes and writes them into each note's `## Sum
   - concepts / keywords go into a `concepts:` property.
 
 PDFs that match no vault note get a new note of their own (no notes yet, just the
-summary), so they stay searchable. Notes whose Summary you've already written or
+summary), so they stay searchable. Their bucket/subtopic comes from the PDF's folder; a
+top folder that isn't a bucket is matched to the one subtopic containing all its words,
+or set explicitly with `migration.folder_map` in config. Junk embedded PDF titles
+("Microsoft Word - …", "doi:…", book titles on chapter PDFs) fall back to the filename. Notes whose Summary you've already written or
 edited are left alone unless you pass --overwrite.
 
 Usage
@@ -121,6 +124,21 @@ def title_key(t: str) -> str:
     return mig.norm_key(mig.clean_title(t or ""))
 
 
+_APA = re.compile(r"^(?P<a>[^()]{3,200}?)\s*\((?P<y>(?:19|20)\d{2})[a-z]?\)[.,]?\s*(?P<t>.+?)(?:[.?!]\s|$)")
+
+
+def title_from_citation(t: str) -> tuple[str, str]:
+    """Pull (title, year) out of a citation-style heading; returns ('', '') if it isn't one."""
+    s = re.sub(r"^\s*\d+\.\s*", "", t or "").strip()          # "4. Kuhn, D. ..."
+    title, _, year = mig.parse_paper_heading(s)
+    if year and title.rstrip(". ") != s.rstrip(". ") and len(title) > 10:
+        return title.strip(" .\"“”"), year
+    m = _APA.match(s)
+    if m:
+        return m.group("t").strip(" .\"“”"), m.group("y")
+    return "", ""
+
+
 class Matcher:
     def __init__(self, notes: list[PaperNote]):
         self.notes = notes
@@ -160,6 +178,31 @@ class Matcher:
         return cands[0], how
 
 
+def place_pdf(rel: str, mapper, taxonomy: dict, folder_map: dict) -> tuple[str, str]:
+    """
+    Bucket + subtopic for a PDF from its folder path. A top folder that isn't a bucket is
+    matched to a subtopic: via migration.folder_map, or when all its words appear in exactly
+    one subtopic name ("Political Cognition" -> "Political Cognition and Belief Formation").
+    """
+    folders = rel.split("/")[:-1]
+    if not folders:
+        return "Unsorted", ""
+    top = folders[0]
+    mapped = folder_map.get(mig.norm_key(top))
+    if mapped:
+        b, _, sub = mapped.partition("/")
+        return mapper.bucket(b.strip()), sub.strip()
+    bucket = mapper.bucket(top)
+    if bucket in taxonomy:
+        return bucket, (mapper.subtopic(bucket, folders[1]) if len(folders) > 1 else "")
+    words = set(re.findall(r"[a-z0-9]+", top.lower())) - {"and", "the", "of"}
+    hits = [(b, s) for b, m in taxonomy.items() for s in m["subtopics"]
+            if words and words <= set(re.findall(r"[a-z0-9]+", s.lower()))]
+    if len(hits) == 1:
+        return hits[0]
+    return bucket, (folders[1] if len(folders) > 1 else "")
+
+
 def pdf_title_from_filename(source_file: str) -> tuple[str, str]:
     """'Folder/Reddit Rules and Rulers_Leibmann et al.pdf' -> ('Reddit Rules and Rulers', 'Leibmann et al.')"""
     stem = Path(source_file).stem
@@ -169,16 +212,37 @@ def pdf_title_from_filename(source_file: str) -> tuple[str, str]:
     return stem.replace("_", " ").strip(), ""
 
 
-_JUNK_TITLE = re.compile(r"^(microsoft word|untitled|document|\d+$)|\.docx?$|\.pdf$", re.I)
+_JUNK_TITLE = re.compile(
+    r"^(microsoft word|untitled|document|backup|doi:|\d+$)|\.(docx?|pdf|vp|indd|tex|qxd)\b|"
+    r"\bhandbook of\b|^the .* handbook\b", re.I)
+_SITE_SUFFIX = re.compile(r"\s+[/|–-]\s+[^/|–-]{3,60}$")       # "Title / Knight First Amendment Institute"
+_SMALL = {"a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "into", "of", "on", "or", "the", "to", "with", "vs"}
+
+
+def is_junk_title(t: str) -> bool:
+    t = t.strip()
+    return (not t or len(t) < 8 or " " not in t or bool(_JUNK_TITLE.search(t)))
+
+
+def tidy_title(t: str) -> str:
+    t = re.sub(r"\s+", " ", t).strip()
+    m = _SITE_SUFFIX.search(t)
+    if m and re.search(r"\b(institute|endowment|center|centre|foundation|blog|news|journal|press|university|review)\b", m.group(0), re.I):
+        t = t[:m.start()].strip()
+    if t.isupper() and len(t) > 12:           # "AN IMPRESSION-DRIVEN MODEL" -> "An Impression-Driven Model"
+        words = t.lower().split(" ")
+        t = " ".join(w if (i and w in _SMALL) else w[:1].upper() + w[1:] for i, w in enumerate(words))
+        t = re.sub(r"-(\w)", lambda m: "-" + m.group(1).upper(), t)
+    return t
 
 
 def best_pdf_title(s: dict) -> tuple[str, str]:
     t = (s.get("title") or "").strip()
     a = (s.get("authors") or "").strip()
     ft, fa = pdf_title_from_filename(s.get("source_file") or "")
-    if not t or len(t) < 8 or _JUNK_TITLE.search(t):
+    if is_junk_title(t):
         t = ft
-    return t, a or fa
+    return tidy_title(t), a or fa
 
 
 # ------------------------------------------------------------------ main
@@ -200,7 +264,10 @@ def main() -> None:
 
     mig.TAXONOMY_CSV = resolve_path(ROOT, (cfg.get("paths", {}) or {}).get("taxonomy"), "taxonomy.csv")
     taxonomy = mig.load_taxonomy()
-    mapper = mig.Mapper(taxonomy, cfg.get("migration", {}) or {})
+    mcfg = cfg.get("migration", {}) or {}
+    mapper = mig.Mapper(taxonomy, mcfg)
+    folder_map = {mig.norm_key(k): str(v) for k, v in (mcfg.get("folder_map") or {}).items()}
+    subtopic_keys = {mig.norm_key(s) for m in taxonomy.values() for s in m["subtopics"]}
     titles = {b: m["title"] for b, m in taxonomy.items()}
 
     note_caches, paper_caches = load_caches(dirs)
@@ -232,11 +299,16 @@ def main() -> None:
         plan[n.pensieve_id] = {"note": n, "md": format_summary(s, "paper"), "source": "paper",
                                "concepts": concepts_of(s), "from": s.get("source_file", "")}
 
-    for s in note_caches.values():
+    for s in sorted(note_caches.values(), key=lambda x: x.get("_saved_at", 0), reverse=True):   # newest first
         if not (s.get("summary_abstract") or "").strip():
             continue
         title = s.get("paper_title") or s.get("doc_anchor") or ""
         n, how = matcher.match(title, str(s.get("paper_year") or ""))
+        if n is None:
+            ct, cy = title_from_citation(title)
+            if ct:
+                n, how = matcher.match(ct, cy)
+                how = how and how + " (from citation)"
         if n is None:
             unmatched_notes.append(title)
             continue
@@ -245,7 +317,7 @@ def main() -> None:
         if entry is None:
             plan[n.pensieve_id] = {"note": n, "md": format_summary(s, "notes"), "source": "notes",
                                    "concepts": concepts_of(s), "from": s.get("source_file", "")}
-        else:   # paper summary wins; just add concepts
+        else:   # a PDF summary or a newer notes summary already won; just add concepts
             entry["concepts"] += concepts_of(s)
 
     written = skipped_existing = 0
@@ -270,9 +342,7 @@ def main() -> None:
         for s in new_notes:
             title, authors = best_pdf_title(s)
             rel = str(s.get("source_file") or "").replace("\\", "/")
-            folders = rel.split("/")[:-1]
-            bucket = mapper.bucket(folders[0]) if folders else "Unsorted"
-            sub = mapper.subtopic(bucket, folders[1]) if len(folders) > 1 else ""
+            bucket, sub = place_pdf(rel, mapper, taxonomy, folder_map)
             year = str(s.get("year") or "")
             if not YEAR_RE.fullmatch(year):
                 m = YEAR_RE.search(year)
@@ -294,7 +364,8 @@ def main() -> None:
             if args.write:
                 path, act = vault.save(note)
                 loc = path
-            created.append((note.meta["title"], str(loc.relative_to(vault.root)) if loc.is_relative_to(vault.root) else str(loc)))
+            created.append((note.meta["title"], str(loc.relative_to(vault.root)) if loc.is_relative_to(vault.root) else str(loc),
+                            Path(rel).name, "junk PDF title → filename" if is_junk_title(s.get("title") or "") else ""))
 
     print(f"  Matched to vault notes : {len(plan)}  ({', '.join(f'{k}: {v}' for k, v in sorted(how_counts.items()))})")
     print(f"  Summaries {'written' if args.write else 'to write'} : {written if args.write else len(plan) - skipped_existing}"
@@ -302,6 +373,9 @@ def main() -> None:
     print(f"  New notes for PDFs with no notes : {len(created) if not args.no_new_notes else 0}"
           + ("" if not args.no_new_notes else "  (--no-new-notes)"))
     print(f"  Note summaries with no matching vault note : {len(unmatched_notes)}")
+    n_sus = sum(1 for n in notes if mig.norm_key(n.meta.get("title", "")) in subtopic_keys)
+    if n_sus:
+        print(f"  Notes titled like a subtopic (check them)   : {n_sus}  (listed in the report)")
 
     report = ROOT / "data" / "_local" / "summary_import_report.md"
     report.parent.mkdir(parents=True, exist_ok=True)
@@ -311,8 +385,14 @@ def main() -> None:
              f"- Matched: {len(plan)} · New PDF notes: {len(created)} · Unmatched note summaries: {len(unmatched_notes)}", "",
              "## Notes getting a summary", "", "| Title | Summary from | Action |", "|---|---|---|"]
     lines += [f"| {t.replace('|', '/')} | {src} | {a} |" for t, src, a in sorted(rows)]
-    lines += ["", "## New notes for PDFs without notes", "", "| Title | Vault location |", "|---|---|"]
-    lines += [f"| {t.replace('|', '/')} | {loc} |" for t, loc in sorted(created)]
+    lines += ["", "## New notes for PDFs without notes", "", "| Title | Vault location | PDF file | Note |", "|---|---|---|---|"]
+    lines += [f"| {t.replace('|', '/')} | {loc} | {f.replace('|', '/')} | {fl} |" for t, loc, f, fl in sorted(created)]
+    suspects = [n for n in notes if mig.norm_key(n.meta.get("title", "")) in subtopic_keys]
+    if suspects:
+        lines += ["", "## Notes to check", "",
+                  "These notes are titled like a subtopic, so they're probably a heading that was imported as a paper. "
+                  "If so, delete them in Obsidian (and move any papers that belong under that subtopic).", ""]
+        lines += [f"- `{n.path.relative_to(vault.root) if n.path else n.meta.get('title')}`" for n in suspects]
     if unmatched_notes:
         lines += ["", "## Note summaries that matched no vault note", ""]
         lines += [f"- {t}" for t in sorted(set(unmatched_notes))]
