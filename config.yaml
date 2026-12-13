@@ -58,6 +58,8 @@ form:
 #   file_subtopics:              # every paper in one doc -> one subtopic
 #     "02_Bucket/Course notes.docx": "Course Name"
 #   add_new_subtopics_to_taxonomy: true   # so the form offers subtopics found in old notes
+#   folder_map:                  # old papers/ folders that aren't buckets -> bucket/subtopic
+#     "Political Cognition": "03_Bucket/Political Cognition and Belief Formation"
 
 
 site:
