@@ -24,6 +24,7 @@ Academic citation is appreciated but not required beyond the MIT License.
 - **AI Query Snippets**: On-demand, query-focused insights that explain how each result relates to your search
 - **Incremental Indexing**: Only processes new or changed files—fast updates
 - **Note Generator form**: Local web form that writes one Obsidian-ready markdown note per paper, with Zotero pre-fill and optional auto-push to GitHub
+- **Ask Claude about your library**: A private local index of your notes and Zotero papers' full text, searchable from Claude Desktop with page-cited passages (see [LIBRARY_README.md](LIBRARY_README.md))
 - **Dual Deployment**: Run locally or deploy to the cloud via Backblaze B2 + Streamlit Cloud
 
 ---
