@@ -203,6 +203,34 @@ def place_pdf(rel: str, mapper, taxonomy: dict, folder_map: dict) -> tuple[str, 
     return bucket, (folders[1] if len(folders) > 1 else "")
 
 
+def author_names(authors: str) -> list[str]:
+    """Split a PDF's author string into names: 'A B, C D' / 'B, A; D, C' / 'A B and C D'."""
+    s = re.sub(r"\s+", " ", authors or "").strip(" ,;.")
+    if not s:
+        return []
+    parts = [p.strip() for p in re.split(r";|\s+and\s+|\s*&\s*", s) if p.strip()]
+    if len(parts) == 1 and "," in s:
+        pieces = [p.strip() for p in s.split(",") if p.strip()]
+        # "Matteo Bonotti, Steven T. Zech" (full names) vs "Bonotti, Matteo" (surname first)
+        if all(len(p.split()) >= 2 for p in pieces):
+            parts = pieces
+    return parts
+
+
+def surname(name: str) -> str:
+    name = re.sub(r"\b(Jr|Sr|II|III|PhD)\.?$", "", name.strip()).strip(" ,")
+    if "," in name:
+        return name.split(",")[0].strip()
+    return name.split()[-1] if name.split() else name
+
+
+def short_authors(names: list[str]) -> str:
+    sur = [surname(n) for n in names if surname(n)]
+    if not sur:
+        return ""
+    return sur[0] if len(sur) == 1 else (f"{sur[0]} and {sur[1]}" if len(sur) == 2 else f"{sur[0]} et al.")
+
+
 def pdf_title_from_filename(source_file: str) -> tuple[str, str]:
     """'Folder/Reddit Rules and Rulers_Leibmann et al.pdf' -> ('Reddit Rules and Rulers', 'Leibmann et al.')"""
     stem = Path(source_file).stem
@@ -236,13 +264,18 @@ def tidy_title(t: str) -> str:
     return t
 
 
-def best_pdf_title(s: dict) -> tuple[str, str]:
+def best_pdf_title(s: dict) -> tuple[str, list[str], str]:
+    """(title, author names, short author) for a PDF summary."""
     t = (s.get("title") or "").strip()
     a = (s.get("authors") or "").strip()
     ft, fa = pdf_title_from_filename(s.get("source_file") or "")
     if is_junk_title(t):
         t = ft
-    return tidy_title(t), a or fa
+    if a:
+        names = author_names(a)
+        return tidy_title(t), names, short_authors(names)
+    # filename authors are already a short form ("Bonotti and Zech", "Chen et al.")
+    return tidy_title(t), [], fa
 
 
 # ------------------------------------------------------------------ main
@@ -255,6 +288,9 @@ def main() -> None:
     ap.add_argument("--vault", default="", help="Vault folder (overrides config).")
     ap.add_argument("--overwrite", action="store_true", help="Replace summaries already in notes.")
     ap.add_argument("--no-new-notes", action="store_true", help="Don't create notes for unmatched PDFs.")
+    ap.add_argument("--redo-pdf-notes", action="store_true",
+                    help="First remove notes this script created for PDFs (source: pdf) that have no notes "
+                         "of your own, then create them again. Use after an importer update.")
     args = ap.parse_args()
 
     cfg = load_config(ROOT)
@@ -272,6 +308,14 @@ def main() -> None:
 
     note_caches, paper_caches = load_caches(dirs)
     notes = list(vault.iter_notes())
+    redo = [n for n in notes if args.redo_pdf_notes and n.meta.get("source") == "pdf"
+            and not any(ln.strip() for sec in n.sections for ln in sec.lines)]
+    if redo:
+        if args.write:
+            for n in redo:
+                n.path.unlink()
+        redo_ids = {id(n) for n in redo}
+        notes = [n for n in notes if id(n) not in redo_ids]
     matcher = Matcher(notes)
 
     print("=" * 64)
@@ -290,7 +334,7 @@ def main() -> None:
     for s in paper_caches.values():
         if not (s.get("summary_abstract") or "").strip():
             continue
-        title, authors = best_pdf_title(s)
+        title, _names, _short = best_pdf_title(s)
         n, how = matcher.match(title, str(s.get("year") or ""), str(s.get("doi") or ""))
         if n is None:
             new_notes.append(s)
@@ -340,7 +384,7 @@ def main() -> None:
     created = []
     if not args.no_new_notes:
         for s in new_notes:
-            title, authors = best_pdf_title(s)
+            title, names, short = best_pdf_title(s)
             rel = str(s.get("source_file") or "").replace("\\", "/")
             bucket, sub = place_pdf(rel, mapper, taxonomy, folder_map)
             year = str(s.get("year") or "")
@@ -349,8 +393,8 @@ def main() -> None:
                 year = m.group(0) if m else ""
             note = PaperNote(meta={
                 "title": mig.clean_title(title),
-                "authors": authors,
-                "author_short": authors if len(authors) < 40 else "",
+                "authors": names or ([short] if short else []),
+                "author_short": short,
                 "year": year,
                 "bucket": bucket, "bucket_title": titles.get(bucket, ""),
                 "subtopic": sub,
@@ -364,9 +408,13 @@ def main() -> None:
             if args.write:
                 path, act = vault.save(note)
                 loc = path
+            flags = ["junk PDF title → filename" if is_junk_title(s.get("title") or "") else "",
+                     "" if sub else "no subtopic: set it in Obsidian"]
             created.append((note.meta["title"], str(loc.relative_to(vault.root)) if loc.is_relative_to(vault.root) else str(loc),
-                            Path(rel).name, "junk PDF title → filename" if is_junk_title(s.get("title") or "") else ""))
+                            Path(rel).name, "; ".join(f for f in flags if f)))
 
+    if args.redo_pdf_notes:
+        print(f"  PDF-only notes {'removed' if args.write else 'to remove'} and recreated : {len(redo)}")
     print(f"  Matched to vault notes : {len(plan)}  ({', '.join(f'{k}: {v}' for k, v in sorted(how_counts.items()))})")
     print(f"  Summaries {'written' if args.write else 'to write'} : {written if args.write else len(plan) - skipped_existing}"
           f"   (already had one, left alone: {skipped_existing})")
