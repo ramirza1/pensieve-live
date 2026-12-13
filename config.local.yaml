@@ -31,3 +31,10 @@ site:
   footer: "Made by Rehan Mirza"
   relay_url: "https://pensieve-relay.ramirza1.workers.dev"
   cname: "pensieve.rehanmirza.net"
+
+
+library_index:
+  exclude_collections:
+    - "Lancet Climate Project"
+    - "School Shootings and Environment Paper_UoB"
+    - "Climate Protests Pre-Analysis"
