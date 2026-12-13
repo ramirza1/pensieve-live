@@ -207,15 +207,21 @@
     const showNotes = $("use-notes").checked, showPapers = $("use-papers").checked;
     if (n.has_notes ? !showNotes : !showPapers) return false;
     const b = $("f-bucket").value, sub = $("f-subtopic").value, sem = $("f-semester").value;
-    return (!b || n.bucket === b) && (!sub || n.subtopic === sub) && (!sem || n.semester === sem);
+    const subOk = !sub || (sub === NONE ? !n.subtopic : n.subtopic === sub);
+    return (!b || n.bucket === b) && subOk && (!sem || n.semester === sem);
   }
+  const NONE = "__none__";      // the "(no subtopic)" choice
+  const subLabel = (s) => (s === NONE || s === "" ? "(no subtopic)" : s);
   const anyFilter = () => !!($("f-bucket").value || $("f-subtopic").value || $("f-semester").value);
 
   function fillSubtopics() {
     const b = $("f-bucket").value, sel = $("f-subtopic"), cur = sel.value;
-    const subs = b ? Object.keys(S.meta.buckets[b].subtopics) : [];
+    const subs = b && S.meta.buckets[b] ? Object.keys(S.meta.buckets[b].subtopics) : [];
+    const named = subs.filter(Boolean).sort();
+    const opts = named.map((s) => [s, s]);
+    if (subs.includes("")) opts.push([NONE, "(no subtopic)"]);
     sel.innerHTML = '<option value="">All subtopics</option>' +
-      subs.filter(Boolean).sort().map((s) => `<option${s === cur ? " selected" : ""}>${esc(s)}</option>`).join("");
+      opts.map(([v, label]) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(label)}</option>`).join("");
     sel.disabled = !b;
   }
 
@@ -350,7 +356,8 @@
       // list everything matching the filters, newest first
       const list = S.notes.filter(filtersPass).sort((x, y) => (y.year || "").localeCompare(x.year || "") || x.title.localeCompare(y.title));
       $("status").textContent = `${list.length} item${list.length === 1 ? "" : "s"}` +
-        [sub || (b && S.meta.buckets[b].title), sem].filter(Boolean).map((x) => " · " + x).join("");
+        [sub ? (sub === NONE ? (b ? S.meta.buckets[b].title + " · " : "") + subLabel(sub) : sub) : (b && S.meta.buckets[b].title), sem]
+          .filter(Boolean).map((x) => " · " + x).join("");
       $("results").innerHTML = list.map((n) => cardHTML(n, 0, null, null)).join("");
       bindCards(new Map(), null);
       return;
@@ -365,7 +372,7 @@
         `</ul></div>`;
     }).join("") + `</div>`;
     document.querySelectorAll(".bucket-card button").forEach((btn) => btn.onclick = () => {
-      $("f-bucket").value = btn.dataset.b; fillSubtopics(); $("f-subtopic").value = btn.dataset.s; update();
+      $("f-bucket").value = btn.dataset.b; fillSubtopics(); $("f-subtopic").value = btn.dataset.s || NONE; update();
     });
   }
 
