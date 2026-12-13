@@ -39,6 +39,33 @@ zotero:
   # Settings > Advanced > "Allow other applications on this computer to communicate with Zotero".
   enabled: true
   local_api: "http://localhost:23119/api"
+  # Zotero's data folder (Settings > Advanced > Files and Folders > Data Directory Location).
+  # The library index reads PDFs from its storage/ subfolder.
+  data_dir: "~/Zotero"
+  # Only if you keep PDFs outside Zotero as *linked* files with a base folder
+  # (ZotFile/Attanger "Linked Attachment Base Directory"). Leave empty otherwise.
+  linked_base_dir: ""
+
+
+library_index:
+  # The private index behind the Claude Desktop connector and the local chat
+  # (scripts/build_library_index.py, see LIBRARY_README.md). Stays on this computer.
+  dir: "data/_local/library"
+  # Zotero collections to leave out, by name (subcollections are left out too).
+  # A paper is only left out if every collection it's in is listed here, and papers
+  # with a vault note are always kept.
+  exclude_collections: []
+  # Local embedding model, served by Ollama (run: ollama pull nomic-embed-text)
+  ollama_url: "http://localhost:11434"
+  embed_model: "nomic-embed-text"
+  doc_prefix: "search_document: "     # nomic-embed-text wants these; use "" for other models
+  query_prefix: "search_query: "
+  chunk_chars: 1500
+  overlap_chars: 200
+  drop_references: true               # skip the reference list at the end of papers
+  ocr: false                          # read scanned PDFs (needs Tesseract installed)
+  ocr_language: "eng"
+  max_pages: 400
 
 
 form:
