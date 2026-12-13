@@ -23,3 +23,11 @@ migration:
   file_subtopics:
     "07_Meta_and_Field_Building/Future of Quantitative Social Science_notes.docx": "Future of Quantitative Social Science"
   add_new_subtopics_to_taxonomy: true
+
+site:
+  description: "Just like Dumbledore stored memories in the Pensieve, this is a tool I built to retrieve knowledge from my notes and readings as I go along my PhD journey."
+  github_url: "https://github.com/ramirza1/pensieve-project-template"
+  home_url: "https://rehanmirza.net"
+  footer: "Made by Rehan Mirza"
+  relay_url: "https://pensieve-relay.ramirza1.workers.dev"
+  cname: "pensieve.rehanmirza.net"
