@@ -11,6 +11,7 @@ paths:
 
 form:
   write_docx: false
+  port: 8766
 
 # Choices used for the one-off migration on 12 Dec 2026 (kept for the record)
 migration:
