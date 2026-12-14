@@ -25,6 +25,7 @@ Academic citation is appreciated but not required beyond the MIT License.
 - **Incremental Indexing**: Only processes new or changed files—fast updates
 - **Note Generator form**: Local web form that writes one Obsidian-ready markdown note per paper, with Zotero pre-fill and optional auto-push to GitHub
 - **Ask Claude about your library**: A private local index of your notes and Zotero papers' full text, searchable from Claude Desktop with page-cited passages (see [LIBRARY_README.md](LIBRARY_README.md))
+- **Anki decks per module**: OpenAI drafts Q&A and cloze cards for a course or exam reading list (from a Zotero collection or a folder of PDFs) into a private `Study/` folder; you tick the keepers and sync with Obsidian_to_Anki (see [CARDS_README.md](CARDS_README.md))
 - **Dual Deployment**: Run locally or deploy to the cloud via Backblaze B2 + Streamlit Cloud
 
 ---
