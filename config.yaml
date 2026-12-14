@@ -102,6 +102,18 @@ site:
   cname: ""                  # custom domain, e.g. pensieve.example.com
 
 
+cards:
+  # Anki flashcards per module (scripts/make_deck.py, see CARDS_README.md).
+  # Each module lives in <vault>/Study/<Module>/, which is never published.
+  study_folder: "Study"
+  deck_root: "Pensieve"               # decks are named Pensieve::<Module>
+  model: "gpt-4.1-mini"               # any OpenAI chat model that supports JSON output
+  per_reading: 8                      # cards drafted per reading
+  types: [qa, cloze]
+  max_source_chars: 100000            # how much of a reading's text is sent
+  price_in_per_m: 0.40                # USD per 1M tokens, only for the cost estimate
+  price_out_per_m: 1.60
+
 indexing:
   # Set to true to force full reindex
   force_reindex_notes: false
