@@ -8,10 +8,9 @@ paths:
   taxonomy: taxonomy.local.csv
   # The old Word notes stay in the OneDrive folder, where the old Streamlit pipeline
   # reads them. Remove this (and set form.write_docx: false) once Phase 2 replaces it.
-  notes_dir: 'C:\Users\rmirza\Documents\OneDrive\Documents\Work, Research, Articles and Blog Posts\PhD\Pensieve\data\inbox\notes'
 
 form:
-  write_docx: true
+  write_docx: false
 
 # Choices used for the one-off migration on 12 Dec 2026 (kept for the record)
 migration:
