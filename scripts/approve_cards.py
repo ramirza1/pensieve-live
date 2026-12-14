@@ -69,7 +69,7 @@ def approve_file(path: Path, deck_root: str, discard: bool) -> tuple[int, int]:
         new_body += "\n\n" + draft_callout(rest)
     if after:
         new_body += "\n\n" + "\n".join(after).strip()
-    path.write_text(set_cards_text(text, new_body), encoding="utf-8")
+    path.write_text(set_cards_text(text, new_body), encoding="utf-8", newline="\n")
     return len(ticked), len(rest)
 
 
