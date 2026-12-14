@@ -86,6 +86,9 @@ def short_authors(authors: list[str]) -> str:
         if "," in a:
             return a.split(",")[0].strip()
         return a.split()[-1] if a.split() else a
+    if len(authors or []) == 1 and "," in authors[0] and " " in authors[0].split(",")[0].strip():
+        # one string holding a list ("Christin Scholz, Hang-Yee Chan, ..."), not "Surname, First"
+        authors = [a.strip() for a in re.split(r",|\band\b|&", authors[0]) if a.strip()]
     if not authors:
         return ""
     if len(authors) == 1:
