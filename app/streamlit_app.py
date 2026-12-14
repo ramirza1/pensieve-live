@@ -19,11 +19,10 @@ q = st.query_params.get("q", "")
 target = NEW_SITE + ("?" + urlencode({"q": q}) if q else "")
 
 st.markdown("<div style='height:12vh'></div>", unsafe_allow_html=True)
-st.title("🧠 The Pensieve has moved")
+st.title("The Pensieve has a new home")
 st.markdown(
-    "My searchable archive of papers and research notes now lives at "
-    f"**[pensieve.rehanmirza.net]({target})**: faster, always on, and updated "
-    "whenever I add a note."
+    "My searchable archive of papers and research notes has moved to "
+    f"**[pensieve.rehanmirza.net]({target})**."
 )
 st.link_button("Go to the new Pensieve →", target, type="primary")
 st.caption("See more of my work at [rehanmirza.net](https://rehanmirza.net).")
