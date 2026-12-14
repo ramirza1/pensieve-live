@@ -479,7 +479,7 @@ def main() -> int:
         body = (body + "\n\n" if body else "") + draft_callout(keep + cards)
         if after:
             body += "\n\n" + "\n".join(after).strip()
-        r.out.write_text(set_cards_text(text, body), encoding="utf-8")
+        r.out.write_text(set_cards_text(text, body), encoding="utf-8", newline="\n")
         done += 1
         made += len(cards)
         print(f"  {done}/{len(todo)}  {len(cards)} cards  {r.cite}")
