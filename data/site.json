@@ -1,0 +1,11 @@
+{
+ "title": "Pensieve",
+ "tagline": "A memory basin for **papers** and **notes**.",
+ "description": "Just like Dumbledore stored memories in the Pensieve, this is a tool I built to retrieve knowledge from my notes and readings as I go along my PhD journey.",
+ "github_url": "https://github.com/ramirza1/pensieve-project-template",
+ "home_url": "https://rehanmirza.net",
+ "home_label": "See more of my work at",
+ "relay_url": "https://pensieve-relay.ramirza1.workers.dev",
+ "image": "assets/pensieve.jpg",
+ "footer": "Made by Rehan Mirza"
+}

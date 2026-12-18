@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pensieve</title>
+<meta name="description" content="A searchable memory basin for research papers and notes.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧠</text></svg>">
+<link rel="stylesheet" href="style.css">
+<script>
+  // Set the theme before first paint to avoid a flash
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem('pensieve-theme'); } catch (e) {}
+    if (!t) t = (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+    document.documentElement.dataset.theme = t;
+  })();
+</script>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero">
+    <div class="hero-text">
+      <div class="title-row">
+        <h1><span class="brain" aria-hidden="true">🧠</span> <span id="site-title">Pensieve</span></h1>
+        <button class="icon-btn" id="theme-btn" type="button" aria-label="Switch light/dark theme" title="Switch light/dark theme">🌗</button>
+      </div>
+      <p class="tagline" id="tagline"></p>
+      <p class="muted" id="description"></p>
+      <p class="muted links" id="links"></p>
+    </div>
+    <div class="hero-img" id="hero-img"></div>
+  </header>
+
+  <section class="controls" aria-label="Search">
+    <div class="search-box">
+      <svg aria-hidden="true" viewBox="0 0 24 24" class="search-icon"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" type="search" autocomplete="off" spellcheck="false"
+             placeholder="e.g., motivated reasoning, political incivility, epistemic vigilance"
+             aria-label="Search notes and papers">
+    </div>
+    <label class="check"><input type="checkbox" id="use-notes" checked> <span>📝 Notes</span></label>
+    <label class="check"><input type="checkbox" id="use-papers" checked> <span>📄 Papers</span></label>
+    <label class="num">Results
+      <select id="top-k">
+        <option>5</option><option selected>10</option><option>20</option><option>50</option>
+      </select>
+    </label>
+    <label class="check" id="ai-toggle-wrap" hidden><input type="checkbox" id="use-ai"> <span>✨ AI insights</span></label>
+  </section>
+
+  <section class="filters" aria-label="Filters">
+    <label>Bucket <select id="f-bucket"><option value="">All buckets</option></select></label>
+    <label>Subtopic <select id="f-subtopic"><option value="">All subtopics</option></select></label>
+    <label>Semester <select id="f-semester"><option value="">Any semester</option></select></label>
+    <button type="button" class="link-btn" id="f-clear" hidden>Clear filters</button>
+  </section>
+
+  <p class="status muted" id="status" aria-live="polite">Loading…</p>
+
+  <main id="results"></main>
+
+  <footer class="muted" id="footer"></footer>
+</div>
+
+<dialog id="note-dialog" aria-labelledby="note-dialog-title">
+  <div class="dialog-head">
+    <h2 id="note-dialog-title"></h2>
+    <button class="icon-btn" type="button" id="note-close" aria-label="Close">✕</button>
+  </div>
+  <div id="note-body"></div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
